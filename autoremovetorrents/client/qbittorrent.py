@@ -5,6 +5,7 @@
 # (qBittorrent 4.1 and later, including 5.x). API reference:
 #   https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)
 #   https://github.com/qbittorrent/qBittorrent/blob/master/WebAPI_Changelog.md
+import os
 import requests
 import time
 from .. import logger
@@ -120,6 +121,16 @@ class qBittorrent(object):
         # Get torrent's tracker
         def torrent_trackers(self, torrent_hash):
             return self._session.get(self._host+'/api/v2/torrents/trackers', params={'hash':torrent_hash})
+
+        # Get preferences
+        def preferences(self):
+            return self._session.get(self._host+'/api/v2/app/preferences')
+
+        # Get warning and critical log messages newer than last_known_id
+        def log_warnings(self, last_known_id):
+            return self._session.get(self._host+'/api/v2/log/main', params={
+                'normal': 'false', 'info': 'false', 'warning': 'true', 'critical': 'true',
+                'last_known_id': last_known_id})
 
         # Batch Delete torrents
         # The API documents the boolean as the strings 'true'/'false'
@@ -292,6 +303,11 @@ class qBittorrent(object):
                     torrent_obj.last_activity = max(self._refresh_time - torrent['last_activity'], 0) \
                         if torrent['last_activity'] > 0 else None
                 torrent_obj.progress = torrent['progress']
+                # Where the torrent's files are (file for single-file torrents, root folder otherwise)
+                if torrent.get('content_path'):
+                    torrent_obj.content_path = torrent['content_path']
+                elif torrent.get('save_path'):
+                    torrent_obj.content_path = os.path.join(torrent['save_path'], torrent['name'])
 
                 return torrent_obj
         # The torrent is no longer in the list
@@ -329,6 +345,50 @@ class qBittorrent(object):
         else: # allocating, moving, unknown
             status = TorrentStatus.Unknown
         return status
+
+    # Called before removing torrents with their data.
+    # Returns a context for data_removal_errors().
+    def before_data_removal(self):
+        handler = self._request_handler
+        if not hasattr(handler, 'log_warnings'): # qBittorrent 3.x
+            return None
+        # qBittorrent 5.0+ can move removed files to the trash instead of deleting them
+        try:
+            prefs = handler.preferences()
+            if prefs.status_code == 200 and prefs.json().get('torrent_content_remove_option') == 'MoveToTrash':
+                self._logger.warning('qBittorrent is set to MOVE removed files TO THE TRASH, so they still use disk space. '
+                    'To delete them for real, set Options -> Advanced -> "Torrent content removing mode" to '
+                    '"Delete files permanently".')
+        except (requests.exceptions.RequestException, ValueError):
+            pass
+        # Remember the newest log message, to read only the messages logged during the removal
+        try:
+            messages = handler.log_warnings(-1)
+            if messages.status_code == 200:
+                ids = [m['id'] for m in messages.json()]
+                return {'last_log_id': max(ids) if ids else -1}
+        except (requests.exceptions.RequestException, ValueError, KeyError):
+            pass
+        return None
+
+    # qBittorrent deletes files in the background after the API call returns and only writes failures
+    # (e.g. "Permission denied") to its log. Returns {torrent name: error message}.
+    def data_removal_errors(self, context, torrent_names):
+        if context is None:
+            return {}
+        errors = {}
+        try:
+            messages = self._request_handler.log_warnings(context['last_log_id'])
+            if messages.status_code != 200:
+                return {}
+            for message in messages.json():
+                # Messages are translated, but always contain the torrent name in quotes
+                for name in torrent_names:
+                    if ('"%s"' % name) in message.get('message', ''):
+                        errors[name] = message['message']
+        except (requests.exceptions.RequestException, ValueError, KeyError):
+            pass
+        return errors
 
     # Batch Remove Torrents
     # Return values: (success_hash_list, failed_list -> {hash: reason, ...})

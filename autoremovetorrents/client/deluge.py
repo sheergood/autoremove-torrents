@@ -1,5 +1,6 @@
 # Deluge daemon RPC client (Deluge 1.3.x and 2.x)
 # Status keys and RPC methods: https://github.com/deluge-torrent/deluge/blob/develop/deluge/core/
+import os
 import time
 from deluge_client import DelugeRPCClient
 from deluge_client.client import DelugeClientException
@@ -117,6 +118,7 @@ class Deluge(object):
         torrent_list = self._call('core.get_torrents_status', {}, [
             'active_time',
             'all_time_download',
+            'download_location', # Deluge 2.x
             'download_payload_rate',
             'finished_time',
             'hash',
@@ -126,6 +128,7 @@ class Deluge(object):
             'num_seeds',
             'progress',
             'ratio',
+            'save_path', # Deluge 1.3.x
             'seeding_time',
             'state',
             'time_added',
@@ -188,6 +191,10 @@ class Deluge(object):
             torrent_obj.last_activity = torrent['time_since_transfer'] \
                 if torrent['time_since_transfer'] >= 0 else None
         torrent_obj.progress = torrent['progress'] / 100 # Accept Range: 0-1
+        # Where the torrent's files are (file for single-file torrents, root folder otherwise)
+        save_path = torrent.get('download_location') or torrent.get('save_path')
+        if save_path:
+            torrent_obj.content_path = os.path.join(save_path, torrent['name'])
 
         return torrent_obj
 

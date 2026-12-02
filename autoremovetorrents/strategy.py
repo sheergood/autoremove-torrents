@@ -28,6 +28,7 @@ from .exception.unsupportedproperty import UnsupportedProperty
 from .filter.category import CategoryFilter
 from .filter.status import StatusFilter
 from .filter.tracker import TrackerFilter
+from .util.parsebool import parse_bool
 
 class Strategy(object):
     def __init__(self, name, conf):
@@ -41,6 +42,10 @@ class Strategy(object):
         # Work on a copy: the filters below add default keys, and the same dict may be
         # shared by several tasks (e.g. through YAML anchors and aliases)
         self._conf = dict(conf)
+
+        # Optional per-strategy delete_data (overrides the task's setting for the torrents of this strategy)
+        self.delete_data = parse_bool(self._conf.pop('delete_data'), 'delete_data') \
+            if 'delete_data' in self._conf else None
 
         # Results
         self.remain_list = set()
