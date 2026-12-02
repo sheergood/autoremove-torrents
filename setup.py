@@ -2,9 +2,7 @@
 
 from setuptools import setup, find_packages
 from autoremovetorrents.version import __version__
-from autoremovetorrents.compatibility.disk_usage_ import SUPPORT_SHUTIL
 from autoremovetorrents.compatibility.open_ import open_
-from autoremovetorrents.compatibility.pyyaml_version_ import PYYAML_VERSION
 
 setup(name = 'autoremove-torrents',
     version = __version__,
@@ -15,6 +13,7 @@ setup(name = 'autoremove-torrents',
         'Environment :: Console',
         'License :: OSI Approved :: MIT License',
         'Programming Language :: Python',
+        'Programming Language :: Python :: 3',
         'Topic :: Utilities'
     ], # Get classifiers from https://pypi.org/pypi?%3Aaction=list_classifiers
     keywords = 'python autoremove torrent',
@@ -25,12 +24,15 @@ setup(name = 'autoremove-torrents',
     packages = find_packages(),
     include_package_data = True,
     zip_safe = True,
+    # Environment markers are evaluated on the machine that installs the package.
+    # (enum34 must never be installed on Python 3: it shadows the built-in enum module.)
     install_requires = [
         'deluge-client',
-        'enum34',
+        'enum34; python_version < "3.4"',
         'ply',
-        '' if SUPPORT_SHUTIL else 'psutil',
-        PYYAML_VERSION,
+        'psutil; python_version < "3.3"',
+        'pyyaml; python_version >= "3.6"',
+        'pyyaml==5.3; python_version < "3.6"',
         'requests',
     ],
     entry_points = {

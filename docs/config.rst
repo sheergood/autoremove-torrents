@@ -60,15 +60,17 @@ Part 2: Login Information
 
 This part is your login inforamtion.
 
-For qBittorrent, Transmission or μTorrent
-++++++++++++++++++++++++++++++++++++++++++
+For qBittorrent
++++++++++++++++
 
-For qBittorrent/Transmission/μTorrent, this program works with your client's WebUI.
+For qBittorrent, this program works with the WebUI API.
 
-* ``client``: Your client name. It's case-insensitive.
+* ``client``: Your client name, ``qbittorrent``. It's case-insensitive.
 * ``host``: The URL of your client's WebUI, and the URL must have a scheme (http:// or https://).
 * ``username``: The username of the WebUI.
 * ``password``: The password of the WebUI.
+* ``api_key`` (optional): A WebUI API key, available in qBittorrent 5.2 and later (WebAPI 2.14.1+).
+  When it is set, ``username`` and ``password`` are not used.
 
 For Deluge
 +++++++++++
@@ -137,15 +139,15 @@ The removing condtions are only available for the torrents you chosen. There are
    * - Queued
      - /
    * - Paused
-     - Transmission doesn't have this status.
+     - Includes qBittorrent's ``pausedUP``/``pausedDL`` (before 5.0) and ``stoppedUP``/``stoppedDL`` (5.0 and later).
    * - Stopped
-     - qBittorrent doesn't have this status.
+     - Neither qBittorrent nor Deluge reports this status; use ``Paused``.
    * - Error
      - /
    * - StalledUpload
-     - μTorrent doesn't have this status.
+     - qBittorrent only.
    * - StalledDownload
-     - μTorrent doesn't have this status.
+     - qBittorrent only.
 
 * ``excluded_status``: Don't choose these torrents in these status. Available status is shown in the table above.
 
@@ -402,7 +404,7 @@ Beside these condition, the other 3 remove conditions are here. The rest of the 
 
    If your autoremove-torrents and your bittorrent client are running on different machines, you need to use ``remote_free_space`` to check the free spaces. Besides, ``free_space`` and ``remote_free_space`` are the same.
 
-   Please note that not all of the clients support checking the specified path. Currently, only Deluge and Transmission support, and the parameter ``path`` in ``remote_free_space`` will be ignored in qBittorrent.
+   Please note that not all of the clients support checking the specified path. Currently, only Deluge supports it, and the parameter ``path`` in ``remote_free_space`` will be ignored in qBittorrent (it always reports the free space of its default save path). If the client cannot report the free space (for example, Deluge with a path that doesn't exist), the condition is skipped and nothing is removed.
 
 Here is an example. For torrents whose categories are xxx or yyy, it removes the torrents which ratio is greater than 1 or seeding time is more than 1209600 seconds:
 
@@ -648,6 +650,14 @@ Part 4: Delete data
 -------------------
 
 Determine whether to delete data at the same time. If this field isn't specificed, the default value is ``false``.
+
+``delete_data`` is normally set at the task level. A strategy can override it with its own ``delete_data``; if several
+strategies remove the same torrent, its data is deleted when any of them says ``true``. The value must be ``true`` or
+``false`` (``yes``/``no`` also work); other values stop the task with an error.
+
+After removing torrents with their data, the program waits up to 30 seconds for the client to delete the files and
+reports files that are still on disk, the client's own deletion errors (qBittorrent), qBittorrent 5.x's "move files to
+trash" mode, and files with other hard links that won't free disk space.
 
 The Last Step...
 ----------------

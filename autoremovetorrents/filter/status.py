@@ -35,17 +35,18 @@ class StatusFilter(Filter):
         result = set()
 
         for torrent in torrents:
+            stalled = getattr(torrent, 'stalled', False) # Only qBittorrent reports stalled torrents
             if self._all or torrent.status in self._acc_status:
                 result.add(torrent)
-            if self._acc_stallup and torrent.status == TorrentStatus.Uploading and torrent.stalled:
+            if self._acc_stallup and torrent.status == TorrentStatus.Uploading and stalled:
                 result.add(torrent)
-            if self._acc_stalldown and torrent.status == TorrentStatus.Downloading and torrent.stalled:
+            if self._acc_stalldown and torrent.status == TorrentStatus.Downloading and stalled:
                 result.add(torrent)
             if torrent in result and torrent.status in self._rej_status:
                 result.remove(torrent)
-            if torrent in result and self._rej_stallup and torrent.status == TorrentStatus.Uploading and torrent.stalled:
+            if torrent in result and self._rej_stallup and torrent.status == TorrentStatus.Uploading and stalled:
                 result.remove(torrent)
-            if torrent in result and self._rej_stalldown and torrent.status == TorrentStatus.Downloading and torrent.stalled:
+            if torrent in result and self._rej_stalldown and torrent.status == TorrentStatus.Downloading and stalled:
                 result.remove(torrent)
         
         return result
