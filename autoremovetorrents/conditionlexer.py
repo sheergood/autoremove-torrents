@@ -20,8 +20,8 @@ class ConditionLexer(object):
     t_LPAREN = r'\('
     t_RPAREN = r'\)'
     
-    # Ignored characters
-    t_ignore = ' \t'
+    # Ignored characters (newlines too, for multi-line YAML values such as 'remove: >')
+    t_ignore = ' \t\r\n'
     
     def t_NUMBER(self, t):
         r'\d+(\.\d+)?'
@@ -38,7 +38,8 @@ class ConditionLexer(object):
         raise IllegalCharacter('Illegal character \'%s\'.' % t.value[0])
 
     def __init__(self):
-        # Build the lexer
-        self.lexer = lex.lex(module=self, optimize=1)
+        # Build the lexer. No optimize mode: it would try to write a lextab.py cache into the
+        # package folder on every run (a warning on read-only installs, e.g. cron e-mails)
+        self.lexer = lex.lex(module=self)
         # Set logger
         self._logger = logger.Logger.register(__name__)

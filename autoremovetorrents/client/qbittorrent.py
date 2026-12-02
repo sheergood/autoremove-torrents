@@ -6,6 +6,7 @@
 #   https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)
 #   https://github.com/qbittorrent/qBittorrent/blob/master/WebAPI_Changelog.md
 import os
+import re
 import requests
 import time
 from .. import logger
@@ -147,9 +148,8 @@ class qBittorrent(object):
         # Logger
         self._logger = logger.Logger.register(__name__)
 
-        # Torrents list cache
-        self._torrents_list_cache = []
-        self._refresh_cycle = 30
+        # Torrents list (hash -> torrent), read once per run
+        self._torrents_list_cache = {}
         self._refresh_time = 0
 
         # HTTP session shared by the API handlers
@@ -208,9 +208,24 @@ class qBittorrent(object):
         else:
             raise LoginFailure('The server returned HTTP %d.' % request.status_code)
 
+    # Send a request; network errors and invalid replies become our own exceptions
+    def _request(self, call, what, *args):
+        try:
+            return qBittorrent._checked(call(*args), what)
+        except requests.exceptions.RequestException as exc:
+            raise ConnectionFailure('%s: %s' % (what, exc))
+
+    @staticmethod
+    def _json(request, what):
+        try:
+            return request.json()
+        except ValueError:
+            raise RemoteFailure('%s: the server did not return JSON (is host the qBittorrent WebUI?).' % what)
+
     # Get client status
     def client_status(self):
-        status = self._checked(self._request_handler.server_state(), 'Getting server state').json()['server_state']
+        status = self._json(self._request(self._request_handler.server_state, 'Getting server state'),
+            'Getting server state')['server_state']
 
         cs = ClientStatus()
         # Remote free space checker
@@ -226,99 +241,141 @@ class qBittorrent(object):
 
     # Get qBittorrent Version
     def version(self):
-        request = self._checked(self._request_handler.client_version(), 'Getting client version')
+        request = self._request(self._request_handler.client_version, 'Getting client version')
         return ('qBittorrent %s' % request.text)
 
     # Get API version
     def api_version(self):
-        request = self._checked(self._request_handler.api_version(), 'Getting API version')
+        request = self._request(self._request_handler.api_version, 'Getting API version')
         return ('%s (%s)' % (request.text, self._request_handler.api_major_version()))
 
     # Get Torrents List
     def torrents_list(self):
-        # Request torrents list
-        torrent_hash = []
-        request = self._checked(self._request_handler.torrent_list(), 'Getting torrent list')
-        result = request.json()
-        # Save to cache
-        self._torrents_list_cache = result
+        result = self._json(self._request(self._request_handler.torrent_list, 'Getting torrent list'),
+            'Getting torrent list')
+        # Index by hash
+        self._torrents_list_cache = dict((torrent['hash'], torrent) for torrent in result)
         self._refresh_time = time.time()
-        # Get hash for each torrent
-        for torrent in result:
-            torrent_hash.append(torrent['hash'])
-        return torrent_hash
+        return [torrent['hash'] for torrent in result]
 
     # Get Torrent Properties
     # Returns None if the torrent no longer exists
     def torrent_properties(self, torrent_hash):
-        if time.time() - self._refresh_time > self._refresh_cycle: # Out of date
-            self.torrents_list()
-        for torrent in self._torrents_list_cache:
-            if torrent['hash'] == torrent_hash:
-                # Get other information
-                # The torrent may have been removed (e.g. by Sonarr/Radarr or qBittorrent's
-                # share limits) since the list was fetched; qBittorrent then answers 404.
-                properties_request = self._request_handler.torrent_generic_properties(torrent_hash)
-                trackers_request = self._request_handler.torrent_trackers(torrent_hash)
-                if properties_request.status_code == 404 or trackers_request.status_code == 404:
-                    self._logger.warning('Torrent %s (%s) disappeared during scanning; skipped.' % (torrent['name'], torrent_hash))
-                    return None
-                properties = self._checked(properties_request, 'Getting torrent properties').json()
-                trackers = self._checked(trackers_request, 'Getting torrent trackers').json()
-                # Create torrent object
-                torrent_obj = Torrent()
-                torrent_obj.hash = torrent['hash']
-                torrent_obj.name = torrent['name']
-                # The category list will be empty if a torrent was not specified categories
-                torrent_obj.category = []
-                if 'category' in torrent:
-                    torrent_obj.category = [torrent['category']] if torrent['category'] else []
-                elif 'label' in torrent:
-                    torrent_obj.category = [torrent['label']] if torrent['label'] else []
-                # Includes the special '** [DHT] **', '** [PeX] **' and '** [LSD] **' entries
-                torrent_obj.tracker = [tracker['url'] for tracker in trackers]
-                torrent_obj.status = qBittorrent._judge_status(torrent['state'])
-                torrent_obj.stalled = torrent['state'] == 'stalledUP' or torrent['state'] == 'stalledDL'
-                torrent_obj.size = torrent['size']
-                torrent_obj.ratio = torrent['ratio']
-                torrent_obj.uploaded = properties['total_uploaded']
-                torrent_obj.downloaded = properties['total_downloaded']
-                torrent_obj.create_time = properties['addition_date']
-                torrent_obj.seeding_time = properties['seeding_time']
-                # Total active time minus seeding time is the downloading time
-                if 'time_elapsed' in properties:
-                    torrent_obj.downloading_time = max(properties['time_elapsed'] - properties['seeding_time'], 0)
-                torrent_obj.upload_speed = properties['up_speed']
-                torrent_obj.download_speed = properties['dl_speed']
-                torrent_obj.seeder = properties['seeds_total']
-                torrent_obj.connected_seeder = properties['seeds']
-                torrent_obj.leecher = properties['peers_total']
-                torrent_obj.connected_leecher = properties['peers']
-                torrent_obj.average_upload_speed = properties['up_speed_avg']
-                torrent_obj.average_download_speed = properties['dl_speed_avg']
-                # For qBittorrent 3.x, the last activity field doesn't exist.
-                # We need to check the existence
-                if 'last_activity' in torrent:
-                    # Convert to time interval since last activity
-                    torrent_obj.last_activity = max(self._refresh_time - torrent['last_activity'], 0) \
-                        if torrent['last_activity'] > 0 else None
-                torrent_obj.progress = torrent['progress']
-                # Where the torrent's files are (file for single-file torrents, root folder otherwise)
-                if torrent.get('content_path'):
-                    torrent_obj.content_path = torrent['content_path']
-                elif torrent.get('save_path'):
-                    torrent_obj.content_path = os.path.join(torrent['save_path'], torrent['name'])
+        torrent = self._torrents_list_cache.get(torrent_hash)
+        if torrent is None:
+            return None
 
-                return torrent_obj
-        # The torrent is no longer in the list
-        return None
+        # qBittorrent 4.2+ (WebAPI 2.8.1+) lists everything we need in torrents/info.
+        # Older versions need one 'properties' request per torrent.
+        properties = None
+        if 'seeding_time' not in torrent or 'time_active' not in torrent:
+            try:
+                properties_request = self._request_handler.torrent_generic_properties(torrent_hash)
+            except requests.exceptions.RequestException as exc:
+                raise ConnectionFailure('Getting torrent properties: %s' % exc)
+            if properties_request.status_code == 404: # Removed meanwhile (e.g. by Sonarr/Radarr)
+                self._logger.warning('Torrent %s (%s) disappeared during scanning; skipped.' % (torrent['name'], torrent_hash))
+                return None
+            properties = self._json(qBittorrent._checked(properties_request, 'Getting torrent properties'),
+                'Getting torrent properties')
+
+        # Create torrent object
+        torrent_obj = Torrent()
+        torrent_obj.hash = torrent['hash']
+        torrent_obj.name = torrent['name']
+        # The category list will be empty if a torrent was not specified categories
+        torrent_obj.category = []
+        if 'category' in torrent:
+            torrent_obj.category = [torrent['category']] if torrent['category'] else []
+        elif 'label' in torrent:
+            torrent_obj.category = [torrent['label']] if torrent['label'] else []
+        # Trackers need one request per torrent, so they are only fetched when used (tracker filters, logs).
+        # Includes the special '** [DHT] **', '** [PeX] **' and '** [LSD] **' entries.
+        torrent_obj.set_tracker_loader(lambda: self._trackers(torrent_hash))
+        torrent_obj.status = qBittorrent._judge_status(torrent['state'])
+        torrent_obj.stalled = torrent['state'] == 'stalledUP' or torrent['state'] == 'stalledDL'
+        torrent_obj.size = torrent['size']
+        torrent_obj.ratio = torrent['ratio']
+        if properties is None:
+            # Same values (and the same formulas) as the 'properties' endpoint
+            active_time = torrent['time_active']
+            seeding_time = torrent['seeding_time']
+            torrent_obj.uploaded = torrent['uploaded']
+            torrent_obj.downloaded = torrent['downloaded']
+            torrent_obj.create_time = torrent['added_on']
+            torrent_obj.seeding_time = seeding_time
+            torrent_obj.downloading_time = max(active_time - seeding_time, 0)
+            torrent_obj.upload_speed = torrent['upspeed']
+            torrent_obj.download_speed = torrent['dlspeed']
+            torrent_obj.seeder = torrent['num_complete']
+            torrent_obj.connected_seeder = torrent['num_seeds']
+            torrent_obj.leecher = torrent['num_incomplete']
+            torrent_obj.connected_leecher = torrent['num_leechs']
+            torrent_obj.average_upload_speed = torrent['uploaded'] / active_time if active_time > 0 else 0
+            torrent_obj.average_download_speed = torrent['downloaded'] / (active_time - seeding_time) \
+                if active_time - seeding_time > 0 else 0
+        else:
+            torrent_obj.uploaded = properties['total_uploaded']
+            torrent_obj.downloaded = properties['total_downloaded']
+            torrent_obj.create_time = properties['addition_date']
+            torrent_obj.seeding_time = properties['seeding_time']
+            # Total active time minus seeding time is the downloading time
+            if 'time_elapsed' in properties:
+                torrent_obj.downloading_time = max(properties['time_elapsed'] - properties['seeding_time'], 0)
+            torrent_obj.upload_speed = properties['up_speed']
+            torrent_obj.download_speed = properties['dl_speed']
+            torrent_obj.seeder = properties['seeds_total']
+            torrent_obj.connected_seeder = properties['seeds']
+            torrent_obj.leecher = properties['peers_total']
+            torrent_obj.connected_leecher = properties['peers']
+            # -1 means unknown (e.g. never active)
+            torrent_obj.average_upload_speed = max(properties['up_speed_avg'], 0)
+            torrent_obj.average_download_speed = max(properties['dl_speed_avg'], 0)
+        # For qBittorrent 3.x, the last activity field doesn't exist.
+        # We need to check the existence
+        if 'last_activity' in torrent:
+            # Convert to time interval since last activity
+            torrent_obj.last_activity = max(self._refresh_time - torrent['last_activity'], 0) \
+                if torrent['last_activity'] > 0 else None
+        torrent_obj.progress = torrent['progress']
+        torrent_obj.content_path = qBittorrent._content_path(torrent)
+
+        return torrent_obj
+
+    # Where the torrent's files are: the file of a single-file torrent, or the torrent's own folder.
+    # None when the torrent has no folder of its own ("Don't create subfolder" layout, or no metadata yet):
+    # then qBittorrent reports the whole save folder, which also holds other torrents' files.
+    @staticmethod
+    def _content_path(torrent):
+        content_path = torrent.get('content_path')
+        if not content_path:
+            if torrent.get('save_path'): # Older qBittorrent
+                return os.path.join(torrent['save_path'], torrent['name'])
+            return None
+        normalized = os.path.normpath(content_path)
+        for key in ('save_path', 'download_path'):
+            if torrent.get(key) and os.path.normpath(torrent[key]) == normalized:
+                return None
+        return content_path
+
+    # Get the tracker URLs of a torrent (empty if the torrent no longer exists)
+    def _trackers(self, torrent_hash):
+        try:
+            request = self._request_handler.torrent_trackers(torrent_hash)
+        except requests.exceptions.RequestException as exc:
+            raise ConnectionFailure('Getting torrent trackers: %s' % exc)
+        if request.status_code == 404:
+            return []
+        trackers = self._json(qBittorrent._checked(request, 'Getting torrent trackers'), 'Getting torrent trackers')
+        return [tracker['url'] for tracker in trackers]
 
     # Get free space
     def remote_free_space(self, path):
         # Actually the path is ignored
         self._logger.info('Get Free Space: The path is ignored ' +
             'since qBittorrent only reports the free space of its default save path.')
-        status = self._checked(self._request_handler.server_state(), 'Getting server state').json()['server_state']
+        status = self._json(self._request(self._request_handler.server_state, 'Getting server state'),
+            'Getting server state')['server_state']
 
         # There is no free space data in qBittorrent 3.x
         if 'free_space_on_disk' in status:
@@ -381,11 +438,14 @@ class qBittorrent(object):
             messages = self._request_handler.log_warnings(context['last_log_id'])
             if messages.status_code != 200:
                 return {}
+            # Messages are translated and quote the name differently ('x', "x", «x», „x“...),
+            # so look for the name itself, not surrounded by other letters or digits
+            patterns = dict((name, re.compile(r'(?<![\w])' + re.escape(name) + r'(?![\w])')) for name in torrent_names)
             for message in messages.json():
-                # Messages are translated, but always contain the torrent name in quotes
-                for name in torrent_names:
-                    if ('"%s"' % name) in message.get('message', ''):
-                        errors[name] = message['message']
+                text = message.get('message', '')
+                for name, pattern in patterns.items():
+                    if pattern.search(text):
+                        errors[name] = text
         except (requests.exceptions.RequestException, ValueError, KeyError):
             pass
         return errors
@@ -393,13 +453,37 @@ class qBittorrent(object):
     # Batch Remove Torrents
     # Return values: (success_hash_list, failed_list -> {hash: reason, ...})
     def remove_torrents(self, torrent_hash_list, remove_data):
-        request = self._request_handler.delete_torrents_and_data(torrent_hash_list) if remove_data \
-            else self._request_handler.delete_torrents(torrent_hash_list)
-        if request.status_code not in (200, 204):
-            return ([], [{
-                'hash': torrent,
-                'reason': 'The server responses HTTP %d.' % request.status_code,
-            } for torrent in torrent_hash_list])
-        # Some of them may fail but we can't judge them,
-        # So we consider all of them as successful.
-        return (torrent_hash_list, [])
+        error = None
+        try:
+            request = self._request_handler.delete_torrents_and_data(torrent_hash_list) if remove_data \
+                else self._request_handler.delete_torrents(torrent_hash_list)
+            if request.status_code not in (200, 204):
+                error = 'The server responses HTTP %d.' % request.status_code
+        except requests.exceptions.RequestException as exc:
+            # The request may still have been processed (e.g. a timeout); check below
+            error = str(exc)
+
+        # The API answers 200 even for torrents it didn't remove, so check which ones are still there
+        still_there = self._existing_hashes(torrent_hash_list)
+        if still_there is None: # Can't check
+            if error is not None:
+                return ([], [{'hash': torrent, 'reason': error} for torrent in torrent_hash_list])
+            return (torrent_hash_list, [])
+        return (
+            [torrent for torrent in torrent_hash_list if torrent not in still_there],
+            [{'hash': torrent, 'reason': error or 'The torrent is still in the client after removing it.'}
+                for torrent in torrent_hash_list if torrent in still_there],
+        )
+
+    # Return the set of the given hashes that are still in the client, or None if that can't be checked
+    def _existing_hashes(self, torrent_hash_list):
+        if self._request_handler.api_major_version() != 'v2':
+            return None
+        try:
+            request = self._request_handler.torrent_list()
+            if request.status_code != 200:
+                return None
+            wanted = set(torrent_hash_list)
+            return set(torrent['hash'] for torrent in request.json() if torrent['hash'] in wanted)
+        except Exception: # Can't check; never let the check itself fail the removal
+            return None

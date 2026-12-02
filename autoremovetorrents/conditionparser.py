@@ -119,7 +119,8 @@ class ConditionParser(object):
     def __init__(self, expression):
         # Initialize lexer and parser
         self.lexer = ConditionLexer()
-        self.parser = yacc.yacc(module=self, optimize=1)
+        # Use the bundled parsetab.py; never write parser files at run time
+        self.parser = yacc.yacc(module=self, optimize=1, write_tables=False, debug=False)
         # Save expression
         self._expression = expression
         # Logger
@@ -129,4 +130,5 @@ class ConditionParser(object):
     def apply(self, client_status, torrents):
         self._torrent_list = set(torrents)
         self._client_status = client_status
-        self.parser.parse(self._expression)
+        # Pass our own lexer instead of relying on PLY's global 'last built' lexer
+        self.parser.parse(self._expression, lexer=self.lexer.lexer)

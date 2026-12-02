@@ -32,10 +32,16 @@ class Deluge(object):
     # Login to Deluge
     def login(self, username, password):
         host, port = Deluge._split_host(self._host)
+        if ':' in host:
+            # deluge-client only opens IPv4 connections
+            raise ConnectionFailure('IPv6 addresses are not supported for Deluge (%s). '
+                'Use an IPv4 address or a host name.' % host)
 
-        # Create RPC client and connect to Deluge
+        # Create RPC client and connect to Deluge.
+        # No automatic reconnect: deluge-client would send the same call again after reconnecting,
+        # e.g. removing torrents twice and then reporting them as failed.
         self._client = DelugeRPCClient(host, port, username, password,
-            decode_utf8 = True, timeout = RPC_TIMEOUT)
+            decode_utf8 = True, automatic_reconnect = False, timeout = RPC_TIMEOUT)
         try:
             self._client.connect()
         except DelugeClientException as e:
@@ -43,6 +49,9 @@ class Deluge(object):
             raise LoginFailure(e.args[0].split('\n')[0] if len(e.args) > 0 else e.__class__.__name__)
         except (OSError, IOError) as e: # Connection refused, timeout, DNS failure, SSL errors...
             raise ConnectionFailure('Cannot connect to the Deluge daemon at %s:%d: %s' % (host, port, e))
+        except Exception as e: # e.g. the daemon closed the connection during the handshake
+            raise ConnectionFailure('Cannot connect to the Deluge daemon at %s:%d: %s: %s' % (
+                host, port, e.__class__.__name__, e))
 
     # Split 'host', 'host:port', '[IPv6]:port' and optional 'scheme://' prefix
     @staticmethod
@@ -71,7 +80,7 @@ class Deluge(object):
             # Raise our own exception
             raise RemoteFailure(e.args[0].split('\n')[0] if len(e.args) > 0 else e.__class__.__name__)
         except (OSError, IOError) as e: # The connection was lost or timed out
-            raise ConnectionFailure(str(e))
+            raise ConnectionFailure(str(e) or e.__class__.__name__)
 
     # Get client status
     def client_status(self):
@@ -221,26 +230,42 @@ class Deluge(object):
 
     # Batch Remove Torrents
     def remove_torrents(self, torrent_hash_list, remove_data):
-        if self._client.deluge_version >= 2: # Method 'core.remove_torrents' is only available in Deluge 2.x
-            failures = self._call('core.remove_torrents', torrent_hash_list, remove_data)
-            failed_hash = [torrent[0] for torrent in failures]
-            return (
-                [torrent for torrent in torrent_hash_list if torrent not in failed_hash],
-                [{
-                    'hash': torrent[0],
-                    'reason': torrent[1],
-                } for torrent in failures],
-            )
-        else: # For Deluge 1.x, remove torrents one by one
-            success_hash = []
-            failures = []
+        reasons = {}
+        connection_error = False
+        try:
+            if self._client.deluge_version >= 2: # Method 'core.remove_torrents' is only available in Deluge 2.x
+                for torrent_id, error in self._call('core.remove_torrents', torrent_hash_list, remove_data):
+                    reasons[torrent_id] = error
+            else: # For Deluge 1.x, remove torrents one by one
+                for torrent in torrent_hash_list:
+                    try:
+                        self._call('core.remove_torrent', torrent, remove_data)
+                    except RemoteFailure as e:
+                        reasons[torrent] = e.args[0]
+        except (RemoteFailure, ConnectionFailure) as e:
+            # The daemon may have removed some of them before the error (e.g. a timeout); check below
+            connection_error = isinstance(e, ConnectionFailure)
             for torrent in torrent_hash_list:
-                try:
-                    self._call('core.remove_torrent', torrent, remove_data)
-                    success_hash.append(torrent)
-                except RemoteFailure as e:
-                    failures.append({
-                        'hash': torrent,
-                        'reason': e.args[0],
-                    })
-            return (success_hash, failures)
+                reasons.setdefault(torrent, str(e))
+
+        # Check which torrents are really gone: Deluge doesn't report every failure,
+        # and after an error we don't know what was removed
+        still_there = self._existing_hashes(torrent_hash_list, connection_error)
+        if still_there is None:
+            failed = set(reasons)
+        else:
+            failed = still_there
+        return (
+            [torrent for torrent in torrent_hash_list if torrent not in failed],
+            [{'hash': torrent, 'reason': reasons.get(torrent, 'The torrent is still in the client after removing it.')}
+                for torrent in torrent_hash_list if torrent in failed],
+        )
+
+    # Return the set of the given hashes that are still in Deluge, or None if that can't be checked
+    def _existing_hashes(self, torrent_hash_list, reconnect = False):
+        try:
+            if reconnect: # The connection may be broken after a timeout
+                self._client.reconnect()
+            return set(self._call('core.get_torrents_status', {'id': list(torrent_hash_list)}, ['hash']))
+        except Exception:
+            return None

@@ -1,6 +1,7 @@
 from .filter import Filter
 from ..torrentstatus import TorrentStatus
 from .. import logger
+from ..exception.invalidconfig import InvalidConfig
 
 class StatusFilter(Filter):
     def __init__(self, all_status, ac, re):
@@ -10,25 +11,34 @@ class StatusFilter(Filter):
         self._acc_status, self._acc_stallup, self._acc_stalldown = self._convert_status(self._accept)
         self._rej_status, self._rej_stallup, self._rej_stalldown = self._convert_status(self._reject)
 
+    # Other names users write for the same statuses
+    ALIASES = {
+        'seeding': 'Uploading',
+        'stalledup': 'stalledupload',
+        'stalleddown': 'stalleddownload',
+    }
+
     def _convert_status(self, status_list):
         result = []
         stallUp = False
         stallDown = False
         for status in status_list:
+            name = str(status).strip().lower()
+            name = StatusFilter.ALIASES.get(name, name).lower()
             # For StalledUploading and StalledDownloading
-            if 'stalledupload' == str(status).lower():
+            if 'stalledupload' == name:
                 stallUp = True
                 continue
-            if 'stalleddownload' == str(status).lower():
+            if 'stalleddownload' == name:
                 stallDown = True
                 continue
             try:
-                result.append(TorrentStatus[str(status).capitalize()])
+                result.append(TorrentStatus[name.capitalize()])
             except KeyError:
-                self._logger.warning(
-                    "The status '%s' does not exist, so it won't be used."
-                    % str(status)
-                )
+                # An unknown name in excluded_status would silently exclude nothing,
+                # so the torrents meant to be protected would be removed: stop instead.
+                raise InvalidConfig("Unknown status '%s'. Valid statuses: %s, StalledUpload, StalledDownload." % (
+                    status, ', '.join(s.name for s in TorrentStatus)))
         return result, stallUp, stallDown
 
     def apply(self, torrents):

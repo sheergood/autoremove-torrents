@@ -14,6 +14,24 @@ class Torrent(object):
         #       not the unix timestamp of last activity.
         pass
 
+    # The tracker list can be loaded on first use (it costs one request per torrent in qBittorrent)
+    def set_tracker_loader(self, loader):
+        self.__dict__.pop('_tracker', None)
+        self._tracker_loader = loader
+
+    @property
+    def tracker(self):
+        if '_tracker' not in self.__dict__:
+            loader = self.__dict__.get('_tracker_loader')
+            if loader is None:
+                raise AttributeError('tracker')
+            self._tracker = loader()
+        return self._tracker
+
+    @tracker.setter
+    def tracker(self, value):
+        self._tracker = value
+
     # Format torrent info
     def __str__(self):
         def disp(prop, converter = None):

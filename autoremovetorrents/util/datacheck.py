@@ -21,13 +21,15 @@ def hardlinked_files(path, max_files = 100000):
     return count, size
 
 # Return up to `limit` files that still exist under path, and the total number of them
-def remaining_files(path, limit = 5):
+def remaining_files(path, limit = 5, max_count = 10000):
     files = []
     total = 0
     for file_path in _walk_files(path):
         total += 1
         if len(files) < limit:
             files.append(file_path)
+        if total >= max_count:
+            break
     return files, total
 
 def _walk_files(path):
