@@ -7,6 +7,7 @@ from autoremovetorrents.strategy import Strategy
 from autoremovetorrents.exception.illegalcharacter import IllegalCharacter
 from autoremovetorrents.exception.syntaxerror import ConditionSyntaxError
 from autoremovetorrents.exception.nosuchcondition import NoSuchCondition
+from autoremovetorrents.exception.invalidconfig import InvalidConfig
 from autoremovetorrents.compatibility.open_ import open_
 from autoremovetorrents.compatibility.disk_usage_ import SUPPORT_SHUTIL
 
@@ -19,7 +20,8 @@ def test_strategies(mocker, test_data, test_env, test_status):
     exception_map = {
         IllegalCharacter: 'IllegalCharacter',
         ConditionSyntaxError: 'ConditionSyntaxError',
-        NoSuchCondition: 'NoSuchCondition'
+        NoSuchCondition: 'NoSuchCondition',
+        InvalidConfig: 'InvalidConfig',
     }
 
     # Check each case
@@ -62,6 +64,7 @@ def test_strategies(mocker, test_data, test_env, test_status):
                         # Make strategy and run
                         stgy = Strategy(conf_file, conf['test'])
                         stgy.execute(test_status, test_data)
+                        assert not conf.get('exceptions'), 'expected an exception: %s' % conf.get('exceptions')
 
                         # Check result
                         if 'remain' in conf:
@@ -69,7 +72,7 @@ def test_strategies(mocker, test_data, test_env, test_status):
                         if 'remove' in conf:
                             assert set([x.name for x in stgy.remove_list]) == set(conf['remove'] if conf['remove'] is not None else [])
                     except Exception as e:
-                        if 'exceptions' in conf and exception_map[sys.exc_info()[0]] in conf['exceptions']:
+                        if 'exceptions' in conf and exception_map.get(sys.exc_info()[0]) in conf['exceptions']:
                             pass
                         else:
                             raise e

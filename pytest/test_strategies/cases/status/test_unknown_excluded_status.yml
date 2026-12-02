@@ -1,0 +1,6 @@
+test:
+  status: uploading
+  excluded_status: seeding_typo
+  ratio: 0
+exceptions:
+  - InvalidConfig

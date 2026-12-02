@@ -22,7 +22,7 @@ task:
         min: 100000000
         action: remove-old-seeds
       last_activity: 10000000000
-      max_average_downloadsped: 1000000000
+      max_average_downloadspeed: 1000000000
       max_connected_seeder: 100000000
       max_downloadspeed: 100000000
       max_progress: 100000000
@@ -30,10 +30,10 @@ task:
       maximum_number:
         limit: 100000000
         action: remove-big-seeds
-      min_average_uploadspeed: -1
-      min_connected_leecher: -1
-      min_leecher: -1
-      min_uploadspeed: -1
+      min_average_uploadspeed: 0
+      min_connected_leecher: 0
+      min_leecher: 0
+      min_uploadspeed: 0
       ratio: 100000000
       remove: ratio > 100000000
       seed_size:
