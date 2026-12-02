@@ -77,8 +77,15 @@ Arguments List
    * - `--debug`
      - `-d`
      - Enable debug mode and output more logs.
+   * - `--help`
+     - `-h`
+     - Show the options and exit.
 
-The exit code is ``0`` when every task succeeded and ``1`` when a task failed, so cron or systemd can detect failures.
+Options can be given in any order. Anything that isn't an option is an error and nothing runs, so a mistyped
+argument can never turn a preview (``--view``) into a real removal.
+
+Exit codes: ``0`` when every task succeeded, ``1`` when a task failed (including torrents or files the client
+couldn't remove), ``2`` for an invalid command line (nothing was run).
 
 For example:
 

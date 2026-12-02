@@ -26,6 +26,17 @@ Version 1.6.0 (sheergood fork)
 * ``delete_data`` per strategy; invalid ``delete_data`` values are rejected.
 * Warn about ``progress`` values between 0 and 1 (it is a percentage) and ``free_space`` paths on a different disk
   than the torrents.
+* Safety: anything on the command line that isn't an option stops the run (``other.yml --view`` used to ignore
+  ``--view`` and remove for real); the configuration is validated before anything runs (unknown keys, duplicate keys,
+  invalid numbers, unknown ``action`` values that used to remove arbitrary torrents, unknown status names, quoted
+  booleans).
+* Cross-seed protection: a torrent sharing its files with a kept torrent is removed without its data.
+* Removals are confirmed with the client; failures give exit code 1. Deluge removals are no longer sent twice after a
+  timeout.
+* qBittorrent: one request for all torrent values instead of two per torrent; trackers fetched only when needed;
+  deletion errors detected in old and translated log messages; network errors reported clearly.
+* Case-insensitive category and tracker names, ``$(VAR)`` anywhere in a value, multi-line ``remove`` expressions,
+  ``--help``, no parser cache files written at run time.
 * Remove Transmission and μTorrent support.
 
 Version 1.5.5

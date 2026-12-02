@@ -227,7 +227,8 @@ Login: Deluge
      - ``deluge``
    * - ``host``
      - Address and port of the **Deluge daemon**, for example ``127.0.0.1:58846``.
-       IPv6 is written as ``[::1]:58846``. Without a port, 58846 is used.
+       Without a port, 58846 is used. Use an IPv4 address or a host name (the Deluge library can't
+       connect over IPv6).
    * - ``username``
      - A user from the daemon's ``auth`` file
    * - ``password``
@@ -246,7 +247,8 @@ Using environment variables
 +++++++++++++++++++++++++++
 
 ``host``, ``username``, ``password`` and ``api_key`` can be read from environment variables, so you don't
-have to keep secrets in the file. Write the whole value as ``$(VARIABLE_NAME)``:
+have to keep secrets in the file. Write ``$(VARIABLE_NAME)`` anywhere in the value, for example
+``host: http://$(QBT_HOST):8080``:
 
 .. code-block:: yaml
 
@@ -296,10 +298,14 @@ Each value can be a single item or a list:
 When several filters are used, a torrent must pass all of them. For example, ``categories: tv`` together with
 ``status: Uploading`` selects only seeding TV torrents.
 
+Category and tracker names are compared without regard to upper/lower case (``TV`` matches ``tv``).
+
 Status values
 +++++++++++++
 
-Status names are case-insensitive.
+Status names are case-insensitive. Use the names in the first column. ``Seeding`` is accepted for
+``Uploading``, and ``StalledUp``/``StalledDown`` for ``StalledUpload``/``StalledDownload``. An unknown status
+name stops the task with an error. In ``excluded_status``, a misspelled name would otherwise exclude nothing.
 
 .. list-table::
    :header-rows: 1
@@ -413,7 +419,9 @@ Handy time values: 1 day = ``86400``, 7 days = ``604800``, 14 days = ``1209600``
 Space and count limits
 ++++++++++++++++++++++
 
-These conditions remove torrents one by one, in the order given by ``action``, until the limit is met.
+These conditions remove torrents in the order given by ``action`` until the limit is met (``seed_size``
+keeps as many as fit, see below). All their settings are required, and an unknown ``action`` stops the task
+with an error. Otherwise the removed torrents would be arbitrary.
 
 .. list-table::
    :header-rows: 1
@@ -430,7 +438,9 @@ These conditions remove torrents one by one, in the order given by ``action``, u
        its default save folder; Deluge checks ``path``.
    * - ``seed_size``
      - ``limit`` (GiB), ``action``
-     - the total size of the selected torrents is below ``limit``
+     - the total size of the selected torrents is below ``limit``. It keeps as many torrents as fit: it goes
+       through them from the last to be removed (per ``action``) to the first, keeps each one that still fits
+       under ``limit`` and removes the rest. So a small torrent early in the order may be kept.
    * - ``maximum_number``
      - ``limit``, ``action``
      - at most ``limit`` selected torrents remain
@@ -552,7 +562,10 @@ How strategies combine
 * Each strategy sees **all** torrents, including ones another strategy is already removing. Keep
   ``free_space``, ``remote_free_space``, ``seed_size`` and ``maximum_number`` in a single strategy, or they
   may remove more than needed.
-* An unknown key (a typo such as ``seeding_tme``) is reported as a warning and ignored.
+* The whole configuration is checked before anything is removed. An unknown key (a typo such as
+  ``seeding_tme`` or ``exclude_categories``), a key that appears twice, a quoted number (``"50"``), a negative
+  number or an empty filter stops the task with an error that names the problem. Nothing is removed for that
+  task. An ignored typo in a filter could otherwise make the strategy apply to every torrent.
 
 Deleting data
 +++++++++++++
@@ -565,6 +578,10 @@ removes the torrent from the client and keeps the files.
   its data is deleted when any of them says ``true``.
 * The value must be ``true`` or ``false`` (``yes``/``no`` also work). Anything else stops the task with an
   error, so a typo can never silently keep or delete files.
+* **Cross-seeding is protected.** If a torrent being removed uses the same files (or folder) as a torrent
+  that is kept, it is removed *without* deleting its data, with a warning. The other torrent keeps working.
+  This needs the client to report each torrent's own folder, which qBittorrent doesn't do for torrents added
+  with the "Don't create subfolder" layout.
 
 .. code-block:: yaml
 
@@ -765,11 +782,24 @@ Command-line options
    * - ``--debug``
      - ``-d``
      - Write detailed debug logs (passwords are masked)
+   * - ``--help``
+     - ``-h``
+     - Show the options and exit
+
+Options can be given in any order. Anything that isn't one of these options (a stray word, a mistyped
+``—view`` pasted with a long dash) is an error and **nothing runs**, so a typo can't turn a preview into a real
+removal.
 
 Logs are written to ``autoremove.YYYY-MM-DD.log`` in the log folder and printed to the terminal.
 
-The **exit code** is ``0`` when every task succeeded and ``1`` when any task failed (wrong password,
-client unreachable, invalid configuration...), so cron and systemd can detect failures.
+**Exit codes:**
+
+* ``0``: every task succeeded.
+* ``1``: a task failed. For example a wrong password, an unreachable client, an invalid configuration, a
+  torrent the client refused to remove, or a file deletion error reported by the client.
+* ``2``: invalid command line; nothing was run.
+
+cron and systemd can use this to detect failures.
 
 
 Running on a schedule
@@ -902,8 +932,16 @@ error. Common problems:
      - ``host`` doesn't point at a qBittorrent WebUI (check the port and any path).
    * - ``The client ... is not supported``
      - ``client`` must be ``qbittorrent`` or ``deluge``. Transmission and μTorrent were removed.
-   * - ``Unknown option '...' in strategy``
-     - A misspelled filter or condition. Fix the key; until then it's ignored.
+   * - ``Unknown option '...'``
+     - A misspelled key in a task or strategy. The task stops without removing anything until it's fixed.
+   * - ``Unknown action ...`` / ``Unknown status ...``
+     - A misspelled ``action`` or status name. The message lists the valid values.
+   * - ``duplicate key '...'``
+     - The same key appears twice at the same level (YAML would silently keep only the last one).
+   * - ``... must be a number of 0 or more, got '50'``
+     - Remove the quotes around numbers.
+   * - ``Invalid arguments: unexpected ...``
+     - A word on the command line that isn't an option (see `Command-line options`_). Nothing was run.
    * - ``Illegal character '-'``
      - Negative numbers aren't allowed in ``remove`` expressions.
    * - ``Torrent ... disappeared during scanning; skipped``
@@ -980,14 +1018,29 @@ Compared with the original project's 1.5.5:
   task using the same anchored strategy silently removed nothing. Fixed.
 * **``downloading_time``** now works for qBittorrent and Deluge (it was never set before).
 * **Deluge.** ``last_activity`` treated "active right now" as "never active"; unknown states crashed the run;
-  ``StalledUpload``/``StalledDownload`` filters crashed; ``host`` now also accepts IPv6 and a ``scheme://``
-  prefix.
+  ``StalledUpload``/``StalledDownload`` filters crashed; ``host`` accepts a ``scheme://`` prefix. A removal is
+  no longer sent twice after a timeout, and what was really removed is confirmed afterwards.
 * **Timeouts.** Every request to qBittorrent and Deluge times out after 60 seconds, so a hung client can't
   block cron forever.
 * **``upload_ratio``** no longer crashes on magnet links still fetching metadata (size 0).
 * **Exit code** is now ``1`` when a task fails. Clear errors for an empty configuration, an unknown task
   name and an unsupported client. The log folder is created if it doesn't exist.
-* **Warnings for unknown strategy keys** instead of silently ignoring typos.
+* **Mistakes can't widen what gets removed.**
+
+  - Anything on the command line that isn't an option stops the run: previously ``other.yml --view`` or
+    ``—view`` silently ignored ``--view`` and removed for real.
+  - The configuration is checked before anything runs: unknown keys, duplicate keys, invalid numbers,
+    unknown ``action`` values (which used to remove arbitrary torrents), unknown status names (which made
+    ``excluded_status`` exclude nothing) and quoted ``all_status: "false"`` (which counted as true).
+
+* **Cross-seed protection.** A torrent whose files are shared with a kept torrent is removed without its data.
+* **Confirmed removals.** After asking the client to remove torrents, the program checks which ones are really
+  gone. Failures and deletion errors give exit code ``1``.
+* **Faster qBittorrent scans.** All values come from one torrent list request instead of two requests per
+  torrent. Trackers are only fetched when a tracker filter needs them.
+* **Fixes:** case-insensitive category and tracker names; ``$(VAR)`` anywhere in a value; multi-line ``remove``
+  expressions; ``--help``; numeric task and strategy names; no parser cache files written at run time (they
+  caused a warning on every run for read-only installs).
 * **Passwords are masked** in ``--debug`` logs.
 * **Installation.** No more ``enum34`` (a Python 2 backport) installed on Python 3; installs cleanly with
   pipx on Debian 12/13 and Ubuntu 22.04/24.04.
