@@ -56,7 +56,7 @@ class Task(object):
         # Print debug logs
         self._logger.debug("Configuration of task '%s':" % self._name)
         self._logger.debug('Client: %s, Host: %s, Username: %s, Password: %s' % (
-            self._client_name, self._host, self._username, self._password
+            self._client_name, self._host, self._username, '*' * len(self._password) if self._password else '(empty)'
         ))
         self._logger.debug('Remove Torrents: %s, Remove Torrents and Data: %s' % (
             self._enabled_remove, self._delete_data
@@ -96,8 +96,10 @@ class Task(object):
         self._logger.info('Getting all the torrents...')
         last_time = time.time()
         for hash_value in self._client.torrents_list():
-            # Append new torrent
-            self._torrents.add(self._client.torrent_properties(hash_value))
+            # Append new torrent (None means it was removed while scanning)
+            torrent = self._client.torrent_properties(hash_value)
+            if torrent is not None:
+                self._torrents.add(torrent)
             # For a long waiting
             if time.time() - last_time > 1:
                 self._logger.info('Please wait...We have found %d torrent(s).' %
@@ -118,6 +120,8 @@ class Task(object):
         delete_list = {}
         for torrent in self._remove:
             delete_list[torrent.hash] = torrent.name
+        if len(delete_list) == 0:
+            return
         # Run deletion
         success, failed = self._client.remove_torrents([hash_ for hash_ in delete_list], self._delete_data)
         # Output logs

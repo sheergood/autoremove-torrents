@@ -9,6 +9,15 @@ from ..exception.loginfailure import LoginFailure
 from ..exception.connectionfailure import ConnectionFailure
 from ..exception.incompatibleapi import IncompatibleAPIVersion
 
+# Timeout (seconds) for every request sent to qBittorrent,
+# so a hung WebUI can't block the script (and pile up cron jobs) forever
+REQUEST_TIMEOUT = 60
+
+class _TimeoutSession(requests.Session):
+    def request(self, *args, **kwargs):
+        kwargs.setdefault('timeout', REQUEST_TIMEOUT)
+        return requests.Session.request(self, *args, **kwargs)
+
 class qBittorrent(object):
     # API Handler for v1
     class qBittorrentAPIHandlerV1(object):
@@ -16,7 +25,7 @@ class qBittorrent(object):
             # Host
             self._host = host
             # Requests Session
-            self._session = requests.Session()
+            self._session = _TimeoutSession()
         
         # Check API Compatibility
         def check_compatibility(self):
@@ -69,7 +78,7 @@ class qBittorrent(object):
             # Host
             self._host = host
             # Requests Session
-            self._session = requests.Session()
+            self._session = _TimeoutSession()
         
         # Check API Compatibility
         def check_compatibility(self):
@@ -194,8 +203,15 @@ class qBittorrent(object):
         for torrent in self._torrents_list_cache:
             if torrent['hash'] == torrent_hash:
                 # Get other information
-                properties = self._request_handler.torrent_generic_properties(torrent_hash).json()
-                trackers = self._request_handler.torrent_trackers(torrent_hash).json()
+                # The torrent may have been removed (e.g. by Sonarr/Radarr or qBittorrent's
+                # share limits) since the list was fetched; qBittorrent then answers 404.
+                properties_request = self._request_handler.torrent_generic_properties(torrent_hash)
+                trackers_request = self._request_handler.torrent_trackers(torrent_hash)
+                if properties_request.status_code != 200 or trackers_request.status_code != 200:
+                    self._logger.warning('Torrent %s (%s) disappeared during scanning; skipped.' % (torrent['name'], torrent_hash))
+                    return None
+                properties = properties_request.json()
+                trackers = trackers_request.json()
                 # Create torrent object
                 torrent_obj = Torrent()
                 torrent_obj.hash = torrent['hash']
@@ -214,6 +230,9 @@ class qBittorrent(object):
                 torrent_obj.downloaded = properties['total_downloaded']
                 torrent_obj.create_time = properties['addition_date']
                 torrent_obj.seeding_time = properties['seeding_time']
+                # Total active time minus seeding time is the downloading time
+                if 'time_elapsed' in properties:
+                    torrent_obj.downloading_time = max(properties['time_elapsed'] - properties['seeding_time'], 0)
                 torrent_obj.upload_speed = properties['up_speed']
                 torrent_obj.download_speed = properties['dl_speed']
                 torrent_obj.seeder = properties['seeds_total']
@@ -231,6 +250,8 @@ class qBittorrent(object):
                 torrent_obj.progress = torrent['progress']
 
                 return torrent_obj
+        # The torrent is no longer in the list
+        return None
 
     # Get free space
     def remote_free_space(self, path):
@@ -247,19 +268,20 @@ class qBittorrent(object):
     # Judge Torrent Status (qBittorrent doesn't have stopped status)
     @staticmethod
     def _judge_status(state):
-        if state == 'downloading' or state == 'stalledDL':
+        # pausedXX was renamed to stoppedXX in qBittorrent 5.0
+        if state in ('downloading', 'stalledDL', 'forcedDL', 'metaDL', 'forcedMetaDL'):
             status = TorrentStatus.Downloading
-        elif state == 'queuedDL' or state == 'queuedUP':
+        elif state in ('queuedDL', 'queuedUP'):
             status = TorrentStatus.Queued
-        elif state == 'uploading' or state == 'stalledUP':
+        elif state in ('uploading', 'stalledUP', 'forcedUP'):
             status = TorrentStatus.Uploading
-        elif state == 'checkingUP' or state == 'checkingDL':
+        elif state in ('checkingUP', 'checkingDL', 'checkingResumeData'):
             status = TorrentStatus.Checking
-        elif state == 'pausedUP' or state == 'pausedDL':
+        elif state in ('pausedUP', 'pausedDL', 'stoppedUP', 'stoppedDL'):
             status = TorrentStatus.Paused
-        elif state == 'error':
+        elif state in ('error', 'missingFiles'):
             status = TorrentStatus.Error
-        else:
+        else: # allocating, moving, unknown
             status = TorrentStatus.Unknown
         return status
     
