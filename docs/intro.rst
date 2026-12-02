@@ -10,23 +10,17 @@ Let's start here. By reading this documentation, we can learn how to install, co
 Supported Clients
 ------------------
 
-Until now, this program supports qBittorrent/Transmission/μTorrent/Deluge. rTorrent is on my planning list.
+This program supports qBittorrent and Deluge. Support for Transmission and μTorrent has been removed.
 
 .. list-table::
    :header-rows: 1
 
    * - Client
-     - Support
+     - Supported versions
    * - qBittorrent
-     - Yes
-   * - Transmission
-     - Yes
-   * - μTorrent
-     - Yes
+     - 4.1 to 5.x (WebUI API v2). The legacy API of qBittorrent 3.x still works but is no longer tested.
    * - Deluge
-     - Yes
-   * - rTorrent
-     - On Planning
+     - 2.x (tested with 2.2.0) and 1.3.x, through the Deluge daemon RPC.
 
 Supported Properties
 ---------------------
@@ -40,115 +34,72 @@ Supported Properties
    * - Properties/Clients
      - Deluge
      - qBittorrent
-     - Transmission
-     - μTorrent
    * - Average Download Speed
      - ✓ :superscript:`2.0 or later`
      - ✓
-     - ✓
-     - ✗
    * - Average Upload Speed
      - ✓
      - ✓
-     - ✓
-     - ✗
    * - Category
      - ✓ :superscript:`Requires Label plugin`
      - ✓
-     - ✓ :superscript:`3.00+ or later`
-     - ✓
    * - Connected Leecher
-     - ✓
-     - ✓
      - ✓
      - ✓
    * - Connected Seeder
      - ✓
      - ✓
-     - ✓
-     - ✓
    * - Create Time
      - ✓
      - ✓
-     - ✓
-     - ✗
    * - Download Speed
-     - ✓
-     - ✓
      - ✓
      - ✓
    * - Downloaded Size
      - ✓
      - ✓
+   * - Downloading Time
      - ✓
      - ✓
    * - Free Space
      - ✓
      - ✓
-     - ✓
-     - ✗
    * - Last Activity
      - ✓ :superscript:`2.0 or later`
-     - ✓ :superscript:`v3.0 or later`
-     - ✓
-     - ✗
+     - ✓ :superscript:`v3.0 or later; "Never" can't be detected`
    * - Leecher
-     - ✓
-     - ✓
      - ✓
      - ✓
    * - Progress
      - ✓
      - ✓
-     - ✓
-     - ✓
    * - Ratio
-     - ✓
-     - ✓
      - ✓
      - ✓
    * - Seeder
      - ✓
      - ✓
-     - ✓
-     - ✓
    * - Seeding Time
-     - ✓
-     - ✓
      - ✓
      - ✓
    * - Size
      - ✓
      - ✓
-     - ✓
-     - ✓
    * - Stall Status
      - ✗
      - ✓
-     - ✓
-     - ✗
    * - Status
-     - ✓
-     - ✓
      - ✓
      - ✓
    * - Tracker
      - ✓
      - ✓
-     - ✓
-     - ✓
    * - Upload Ratio
-     - ✓
-     - ✓
      - ✓
      - ✓
    * - Upload Speed
      - ✓
      - ✓
-     - ✓
-     - ✓
    * - Uploaded Size
-     - ✓
-     - ✓
      - ✓
      - ✓

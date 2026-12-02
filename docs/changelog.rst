@@ -3,6 +3,26 @@
 ChangeLog
 ==========
 
+Version 1.6.0 (sheergood fork)
+------------------------------
+
+*Release Date: Wednesday, 2 December 2026*
+
+* Fix login on qBittorrent 5.2 and later (HTTP 204 on success, 401 on wrong credentials).
+* Add the ``api_key`` option for qBittorrent 5.2+ WebUI API keys.
+* Map qBittorrent 5.x states (``stoppedUP``/``stoppedDL``, ``forcedUP``, ``forcedDL``, ``metaDL``,
+  ``forcedMetaDL``, ``missingFiles``, ``checkingResumeData``).
+* Skip torrents that are removed while the program is scanning (qBittorrent and Deluge).
+* Never remove torrents based on an unknown free space (Deluge returns -1 for a missing path).
+* Fix strategies shared between tasks through YAML anchors.
+* ``downloading_time`` now works for qBittorrent and Deluge.
+* Deluge: fix ``last_activity`` for torrents active right now, unknown states, stalled filters,
+  IPv6 hosts.
+* 60-second timeout on every request; exit code 1 when a task fails; warnings for unknown strategy keys;
+  passwords masked in debug logs; the log directory is created if needed.
+* Packaging: don't install ``enum34`` on Python 3; install with pipx on Debian/Ubuntu.
+* Remove Transmission and μTorrent support.
+
 Version 1.5.5
 --------------
 

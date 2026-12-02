@@ -1,170 +1,880 @@
 Auto Remove Torrents
-======================
-|PyPI| |GithubActionsCI| |ReadTheDocs| |Coverage| |Codacy| |Downloads| |MIT|
+====================
 
-This program can help you to remove your torrents. Now you don't need to worry about your disk space - according to your strategies, the program will check each torrent if it satisfies the remove condition; If so, delete it automatically.
+|MIT|
 
-This program supports qBittorrent/Transmission/μTorrent/Deluge. If you like, star it :star2: :)
+Automatically remove torrents from **qBittorrent** and **Deluge** according to your own rules
+(ratio, seeding time, free disk space, tracker, category, status and more), with or without their data.
+It's built for seedboxes such as swizzin and QuickBox, but works anywhere the client's API can be reached.
 
-.. note::
-   This is a fork of `jerrymakesjelly/autoremove-torrents`_ with fixes for qBittorrent 5.x and for
-   seedboxes (swizzin, QuickBox). See `Fork changes`_ below.
+This is a maintained fork of `jerrymakesjelly/autoremove-torrents`_ (1.5.5). It fixes login on current
+qBittorrent releases, supports qBittorrent 5.x torrent states and API keys, fixes several bugs that could
+remove the wrong torrents or crash a run, and drops Transmission and μTorrent. See `Changes in this fork`_.
 
 .. _jerrymakesjelly/autoremove-torrents: https://github.com/jerrymakesjelly/autoremove-torrents
 
-Documentation: https://autoremove-torrents.readthedocs.io/en/latest/
-
-Readme version in other languages: `简体中文`_.
-
-.. _简体中文: https://github.com/jerrymakesjelly/autoremove-torrents/blob/master/README-cn.rst
-
-.. |GithubActionsCI| image:: https://github.com/jerrymakesjelly/autoremove-torrents/actions/workflows/build.yml/badge.svg?branch=master
-   :target: https://github.com/jerrymakesjelly/autoremove-torrents/actions
-.. |ReadTheDocs| image:: https://readthedocs.org/projects/autoremove-torrents/badge/?version=latest
-   :target: https://autoremove-torrents.readthedocs.io/en/latest/?badge=latest
-.. |Codacy| image:: https://app.codacy.com/project/badge/Grade/ab6f14fa9d9845b8bc8edecaf8f705e4
-   :target: https://www.codacy.com/gh/jerrymakesjelly/autoremove-torrents/dashboard?utm_source=github.com&amp;utm_medium=referral&amp;utm_content=jerrymakesjelly/autoremove-torrents&amp;utm_campaign=Badge_Grade
-.. |Coverage| image:: https://app.codacy.com/project/badge/Coverage/ab6f14fa9d9845b8bc8edecaf8f705e4
-    :target: https://www.codacy.com/gh/jerrymakesjelly/autoremove-torrents/dashboard?utm_source=github.com&amp;utm_medium=referral&amp;utm_content=jerrymakesjelly/autoremove-torrents&amp;utm_campaign=Badge_Coverage
 .. |MIT| image:: https://img.shields.io/badge/license-MIT-blue.svg
-   :target: https://github.com/jerrymakesjelly/autoremove-torrents/blob/master/LICENSE
-.. |PyPI| image:: https://badge.fury.io/py/autoremove-torrents.svg
-    :target: https://badge.fury.io/py/autoremove-torrents
-.. |Downloads| image:: https://img.shields.io/pypi/dm/autoremove-torrents.svg
-    :target: https://pypi.org/project/autoremove-torrents/
+   :target: https://github.com/sheergood/autoremove-torrents/blob/master/LICENSE
 
-Requirements
--------------
-* Python 2.7 or Python 3
-
-We recommend you to use Python 3.6 or higher version of Python.
+.. contents:: Contents
+   :local:
+   :depth: 2
 
 
-Quick Start
--------------
-Installation
-+++++++++++++++++++
-Install from pip
-^^^^^^^^^^^^^^^^^
-::
-
-    pip install autoremove-torrents
-
-or
-
-Install from GitHub
-^^^^^^^^^^^^^^^^^^^^
-::
-
-    git clone https://github.com/jerrymakesjelly/autoremove-torrents.git
-    cd autoremove-torrents
-    python3 setup.py install
-
-Install this fork (includes the qBittorrent 5.x fixes)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-::
-
-    pip install --upgrade git+https://github.com/sheergood/autoremove-torrents.git
-
-
-Write your configuration file
-++++++++++++++++++++++++++++++
-In order to satisfactory your needs, you have to learn how to write a configuration file. 
-
-You can put the configuration file anywhere on your disk. The autoremove-torrents looks for ``config.yml`` in the Shell's current working directory::
-
-    vim ./config.yml
-
-
-The grammar is quite easy, for example::
-
-    my_task:
-      client: qbittorrent
-      host: http://127.0.0.1
-      username: admin
-      password: adminadmin
-      strategies:
-        my_strategy:
-          categories: IPT
-          remove: seeding_time > 1209600 or ratio > 1
-      delete_data: true
-
-The program will delete those torrents whose categories are ``IPT``, seeding time is above 1209600 seconds **or** ratio is greater than 1. Read the `documents`_ to learn more.
-
-.. _documents: https://autoremove-torrents.readthedocs.io/en/latest
-
-Run
-++++
-::
-
-    autoremove-torrents
-
-If you just want to see which torrents can be removed but don't want to really remove them, use ``--view`` command line argument.
-
-Using it on swizzin / QuickBox
-++++++++++++++++++++++++++++++
-* Point ``host`` at qBittorrent's local WebUI port (for example ``http://127.0.0.1:8080``),
-  not the HTTPS reverse-proxy URL: the proxy may use a self-signed certificate, which makes every run fail.
-* Each user on the box has their own qBittorrent port; use the one for the account you want to clean up.
-* qBittorrent's ``remote_free_space`` always reports the default save folder; the ``path`` setting is ignored.
-* With several strategies in one task, each strategy counts torrents that an earlier strategy already
-  removes, so keep ``free_space``/``remote_free_space``/``maximum_number`` rules in a single strategy.
-* Try your rules with ``--view`` first, then add ``delete_data: true`` once the list looks right.
-
-
-Setting up scheduled tasks
+Supported clients and systems
 -----------------------------
-If you want to check whether there is any torrent can be removed every 15 minutes, the crontab can help you. Look at the example::
 
-    crontab -e
+.. list-table::
+   :header-rows: 1
 
-And then, add a line at the end of the file (please confirm the path of the autoremove-torrents and your program)::
+   * - Client
+     - Supported versions
+     - How it connects
+   * - qBittorrent
+     - 4.1 to 5.x (WebUI API v2). Tested with **5.3.1** and **4.6.7**.
+       The legacy API of qBittorrent 3.x still works but is no longer tested.
+     - WebUI API over HTTP(S): username/password, or an API key on 5.2+
+   * - Deluge
+     - 2.x and 1.3.x. Tested with **2.2.0**.
+     - Deluge daemon RPC (port 58846 by default), not the Deluge WebUI
 
-    */15 * * * * /usr/bin/autoremove-torrents --conf=/home/jerrymakesjelly/autoremove-torrents/config.yml --log=/home/jerrymakesjelly/autoremove-torrents/logs
+**Transmission and μTorrent are no longer supported.** If you need them, use the original project's
+1.5.5 release (``pipx install autoremove-torrents==1.5.5``).
 
-The ``--conf`` indicates the path to the configuration file.
-The ``--log`` argument specifies the path to store the log files (Must be existed).
+Operating systems and Python:
 
-Screenshot
+* Tested on **Debian 12 (bookworm)**, **Debian 13 (trixie)**, **Ubuntu 22.04 LTS** and **Ubuntu 24.04 LTS**,
+  installed with ``pipx`` and with a virtual environment, against all three clients above.
+* Python 3.9 or newer. Tested with Python 3.10, 3.11, 3.12 and 3.13.
+  (The Debian 12 and 13 tests used the official Docker ``python`` images, which are Debian with the same
+  Python version Debian ships.)
+
+
+How it works
+------------
+
+Each time you run ``autoremove-torrents``, it:
+
+1. Reads ``config.yml``. The file holds one or more **tasks**; a task is one torrent client.
+2. Logs in to the client and reads every torrent and its properties.
+3. Runs each **strategy** of the task. A strategy first **filters** torrents (by category, tracker
+   or status), then applies **conditions** (ratio, seeding time, free space...). Torrents that meet a
+   condition are marked for removal.
+4. Removes the marked torrents (and their data, if ``delete_data: true``), unless you used ``--view``.
+
+It runs once and exits. Use cron or a systemd timer to run it on a schedule
+(see `Running on a schedule`_).
+
+
+Installation
+------------
+
+On Debian 12+, Ubuntu 23.04+ and other recent distributions, ``pip install`` outside a virtual environment
+is blocked with an ``externally-managed-environment`` error (PEP 668). Use **pipx** (recommended) or a
+virtual environment instead. Don't use ``sudo pip``.
+
+.. note::
+
+   The ``autoremove-torrents`` package on PyPI is the original project's 1.5.5, **without** the fixes in
+   this fork (for example, it can't log in to qBittorrent 5.2 or newer). Install from this repository.
+
+With pipx (recommended)
++++++++++++++++++++++++
+
+pipx installs the program into its own virtual environment and puts the command in ``~/.local/bin``.
+
+::
+
+    sudo apt update
+    sudo apt install pipx
+    pipx ensurepath
+    pipx install git+https://github.com/sheergood/autoremove-torrents.git
+
+Open a new shell (so ``~/.local/bin`` is on your ``PATH``), then check it works::
+
+    autoremove-torrents --help
+
+``git+https://...`` needs ``git``; install it with ``sudo apt install git`` if it's missing.
+
+Upgrade or uninstall::
+
+    pipx upgrade autoremove-torrents
+    pipx uninstall autoremove-torrents
+
+With a virtual environment
+++++++++++++++++++++++++++
+
+::
+
+    sudo apt install python3-venv git
+    python3 -m venv ~/autoremove-venv
+    ~/autoremove-venv/bin/pip install git+https://github.com/sheergood/autoremove-torrents.git
+
+The command is ``~/autoremove-venv/bin/autoremove-torrents``. Upgrade with
+``~/autoremove-venv/bin/pip install --upgrade git+https://github.com/sheergood/autoremove-torrents.git``.
+
+From a local clone
+++++++++++++++++++
+
+::
+
+    git clone https://github.com/sheergood/autoremove-torrents.git
+    cd autoremove-torrents
+    pipx install .
+
+Dependencies (installed automatically): ``requests``, ``PyYAML``, ``ply`` and ``deluge-client``.
+
+
+Quick start
 -----------
-|Screenshot|
 
-.. |Screenshot| image:: https://user-images.githubusercontent.com/6760674/174464634-15743d59-f1dc-41c9-bff6-6d90becaeb67.gif
+1. Create a folder and a configuration file::
 
-Fork changes
---------------
+       mkdir -p ~/autoremove-torrents
+       nano ~/autoremove-torrents/config.yml
 
-* **qBittorrent 5.x states**: ``stoppedUP``/``stoppedDL`` now count as ``Paused``; ``forcedUP`` as ``Uploading``;
-  ``forcedDL``/``metaDL``/``forcedMetaDL`` as ``Downloading``; ``missingFiles`` as ``Error``;
-  ``checkingResumeData`` as ``Checking``. Previously these were all ``Unknown``, so ``status`` filters missed them.
-* A torrent removed while the script is scanning (by Sonarr/Radarr or qBittorrent's share limits)
-  is now skipped with a warning instead of failing the whole task.
-* The ``downloading_time`` condition now works with qBittorrent.
-* Every request to qBittorrent has a 60-second timeout, so a hung WebUI no longer blocks cron forever.
-* ``upload_ratio`` no longer crashes on magnet links that are still fetching metadata (size 0).
-* ``remote_free_space`` is skipped with a warning when the client doesn't report free space.
-* The password is masked in ``--debug`` logs; no delete request is sent when nothing matches.
+2. Paste a task and change the login details:
 
-Changelog
---------------
+   .. code-block:: yaml
 
-**Sat, 27 Apr 2024**: Version 1.5.5.
+      my_seedbox:
+        client: qbittorrent
+        host: http://127.0.0.1:8080
+        username: admin
+        password: your-webui-password
+        strategies:
+          old_or_seeded:
+            remove: seeding_time > 1209600 or ratio > 2
+        delete_data: true
 
-* Fix the compatibility issues in qBittorrent 4.5 and later. (#157) (#173) (#174) (#182) (#186) Thanks to @Siriussee!
-    - See the API changes in qbittorrent/qBittorrent#17563.
+   This removes every torrent that has seeded for more than 14 days (1209600 seconds) **or** has a ratio
+   above 2, together with its downloaded data.
 
-We also fix the unittest workflow for the lastest qBittorrent. Thanks to @amefs!
+3. Preview what would be removed. ``--view`` never removes anything::
 
-`More changelogs`_
+       autoremove-torrents --view --conf=$HOME/autoremove-torrents/config.yml
 
-.. _More changelogs: https://autoremove-torrents.readthedocs.io/en/latest/changelog.html
+4. When the list looks right, run it for real::
 
-TODO List
------------
-Depend on users' feedback. If you have any problem, please submit `issues`_.
+       autoremove-torrents --conf=$HOME/autoremove-torrents/config.yml
 
-.. _issues: https://github.com/jerrymakesjelly/autoremove-torrents/issues
+.. warning::
 
-`Click here`_ to see the TODO List.
+   Always run with ``--view`` after changing the configuration. With ``delete_data: true``, removed
+   data is gone for good.
 
-.. _Click here: https://github.com/jerrymakesjelly/autoremove-torrents/issues/63
+
+Configuration
+-------------
+
+The configuration file is YAML. By default ``autoremove-torrents`` reads ``config.yml`` in the current
+directory; use ``--conf`` to point to another file. Indentation matters: use spaces, not tabs.
+
+File layout
++++++++++++
+
+.. code-block:: yaml
+
+   task_name:                  # 1. A task: one torrent client. Must start at column 0.
+     client: qbittorrent       # 2. Login information
+     host: http://127.0.0.1:8080
+     username: admin
+     password: adminadmin
+     strategies:               # 3. One or more strategies
+       strategy_name:
+         categories: tv        #    Filters: which torrents this strategy looks at
+         seeding_time: 604800  #    Conditions: which of those torrents get removed
+       another_strategy:
+         # ...
+     delete_data: false        # 4. Also delete the downloaded data? (default: false)
+
+   another_task:
+     # ... a second client
+
+Login: qBittorrent
+++++++++++++++++++
+
+.. list-table::
+   :header-rows: 1
+
+   * - Key
+     - Description
+   * - ``client``
+     - ``qbittorrent`` (case-insensitive)
+   * - ``host``
+     - WebUI URL including the scheme, for example ``http://127.0.0.1:8080``. A path is allowed if the
+       WebUI is behind a reverse proxy, for example ``https://example.com/qbittorrent``.
+   * - ``username``
+     - WebUI username
+   * - ``password``
+     - WebUI password
+   * - ``api_key``
+     - Optional. A WebUI API key (qBittorrent 5.2 and newer). When set, ``username`` and ``password``
+       are not used.
+
+Find the WebUI port in qBittorrent under **Tools → Options → WebUI**, or in
+``~/.config/qBittorrent/qBittorrent.conf`` (the ``WebUI\Port`` line) of the user that runs qBittorrent.
+
+Login: Deluge
++++++++++++++
+
+.. list-table::
+   :header-rows: 1
+
+   * - Key
+     - Description
+   * - ``client``
+     - ``deluge``
+   * - ``host``
+     - Address and port of the **Deluge daemon**, for example ``127.0.0.1:58846``.
+       IPv6 is written as ``[::1]:58846``. Without a port, 58846 is used.
+   * - ``username``
+     - A user from the daemon's ``auth`` file
+   * - ``password``
+     - That user's password
+
+Notes for Deluge:
+
+* Use the daemon port (``daemon_port`` in ``~/.config/deluge/core.conf``), not the WebUI port (8112).
+* Usernames and passwords are in ``~/.config/deluge/auth`` of the user running ``deluged``, one per line as
+  ``username:password:level``. You can add your own line there (level ``10`` is admin) and restart the daemon.
+* If autoremove-torrents runs on a different machine, enable **Preferences → Daemon → Allow Remote
+  Connections** in Deluge.
+* Categories come from the **Label** plugin. Enable it if you want to filter by category.
+
+Using environment variables
++++++++++++++++++++++++++++
+
+``host``, ``username``, ``password`` and ``api_key`` can be read from environment variables, so you don't
+have to keep secrets in the file. Write the whole value as ``$(VARIABLE_NAME)``:
+
+.. code-block:: yaml
+
+   my_seedbox:
+     client: qbittorrent
+     host: http://127.0.0.1:8080
+     username: $(QBT_USER)
+     password: $(QBT_PASS)
+
+If the variable isn't set, the text is used as-is.
+
+Filters
++++++++
+
+Filters choose which torrents a strategy works on. Without any filter, a strategy looks at all torrents.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Key
+     - Description
+   * - ``categories``
+     - Only torrents in these categories (qBittorrent category, Deluge label)
+   * - ``excluded_categories``
+     - Skip torrents in these categories
+   * - ``trackers``
+     - Only torrents announcing to these trackers. Use the hostname (``tracker.example.org``) or the full
+       announce URL.
+   * - ``excluded_trackers``
+     - Skip torrents announcing to these trackers
+   * - ``status``
+     - Only torrents in these states (see the table below)
+   * - ``excluded_status``
+     - Skip torrents in these states
+   * - ``all_categories`` / ``all_trackers`` / ``all_status``
+     - ``true`` to choose everything for that filter, usually combined with an ``excluded_...`` filter
+
+Each value can be a single item or a list:
+
+.. code-block:: yaml
+
+   categories: tv
+   trackers:
+     - tracker.one.example
+     - tracker.two.example
+
+When several filters are used, a torrent must pass all of them. For example, ``categories: tv`` together with
+``status: Uploading`` selects only seeding TV torrents.
+
+Status values
++++++++++++++
+
+Status names are case-insensitive.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Status
+     - qBittorrent states
+     - Deluge states
+   * - ``Downloading``
+     - downloading, stalledDL, forcedDL, metaDL, forcedMetaDL
+     - Downloading
+   * - ``Uploading``
+     - uploading, stalledUP, forcedUP
+     - Seeding
+   * - ``StalledUpload``
+     - stalledUP (seeding, no peers connected)
+     - (not available)
+   * - ``StalledDownload``
+     - stalledDL (downloading, no peers connected)
+     - (not available)
+   * - ``Paused``
+     - pausedUP, pausedDL (before 5.0); stoppedUP, stoppedDL (5.0 and newer)
+     - Paused
+   * - ``Queued``
+     - queuedUP, queuedDL
+     - Queued
+   * - ``Checking``
+     - checkingUP, checkingDL, checkingResumeData
+     - Checking
+   * - ``Error``
+     - error, missingFiles
+     - Error
+   * - ``Unknown``
+     - allocating, moving, unknown
+     - Allocating, Moving
+
+``Uploading`` already includes stalled uploads, and ``Downloading`` includes stalled downloads.
+``Stopped`` is accepted but neither client reports it; use ``Paused``.
+
+Conditions
+++++++++++
+
+Conditions decide which of the filtered torrents are removed. **A torrent is removed if it meets any one of
+the conditions in the strategy.** Times are in seconds, sizes in GiB, speeds in KiB/s.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Key
+     - Removes torrents whose...
+     - Unit
+   * - ``ratio``
+     - share ratio is greater than the value
+     -
+   * - ``seeding_time``
+     - seeding time is greater than the value
+     - seconds
+   * - ``downloading_time``
+     - time spent downloading is greater than the value
+     - seconds
+   * - ``create_time``
+     - time since being added is greater than the value (in any state)
+     - seconds
+   * - ``last_activity``
+     - time since the last upload or download is greater than the value. Torrents that were never active are
+       kept. Use ``last_activity: Never`` to remove torrents that were never active (Deluge only, see
+       `Client-specific notes`_).
+     - seconds
+   * - ``max_size``
+     - size is greater than the value
+     - GiB
+   * - ``max_upload``
+     - total uploaded amount is greater than the value
+     - GiB
+   * - ``max_download``
+     - total downloaded amount is greater than the value
+     - GiB
+   * - ``upload_ratio``
+     - uploaded amount divided by torrent size is greater than the value (torrents without metadata yet are
+       skipped)
+     -
+   * - ``max_progress``
+     - download progress is greater than the value
+     - percent (0-100)
+   * - ``max_seeder``
+     - number of seeders in the swarm is greater than the value
+     -
+   * - ``min_leecher``
+     - number of leechers in the swarm is less than the value
+     -
+   * - ``max_connected_seeder``
+     - number of connected seeders is greater than the value (downloading or seeding torrents only)
+     -
+   * - ``min_connected_leecher``
+     - number of connected leechers is less than the value (downloading or seeding torrents only)
+     -
+   * - ``max_downloadspeed``
+     - download speed is greater than the value (downloading torrents only)
+     - KiB/s
+   * - ``min_uploadspeed``
+     - upload speed is less than the value (downloading or seeding torrents only)
+     - KiB/s
+   * - ``max_average_downloadspeed``
+     - average download speed is greater than the value
+     - KiB/s
+   * - ``min_average_uploadspeed``
+     - average upload speed is less than the value
+     - KiB/s
+
+Handy time values: 1 day = ``86400``, 7 days = ``604800``, 14 days = ``1209600``, 30 days = ``2592000``.
+
+Space and count limits
+++++++++++++++++++++++
+
+These conditions remove torrents one by one, in the order given by ``action``, until the limit is met.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Key
+     - Settings
+     - Removes torrents until...
+   * - ``free_space``
+     - ``min`` (GiB), ``path``, ``action``
+     - the free space of ``path`` **on the machine running autoremove-torrents** is at least ``min``
+   * - ``remote_free_space``
+     - ``min`` (GiB), ``path``, ``action``
+     - the free space reported **by the client** is at least ``min``. qBittorrent ignores ``path`` and reports
+       its default save folder; Deluge checks ``path``.
+   * - ``seed_size``
+     - ``limit`` (GiB), ``action``
+     - the total size of the selected torrents is below ``limit``
+   * - ``maximum_number``
+     - ``limit``, ``action``
+     - at most ``limit`` selected torrents remain
+
+``action`` values:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Action
+     - Removes first
+   * - ``remove-old-seeds``
+     - the oldest torrents (added first)
+   * - ``remove-new-seeds``
+     - the newest torrents
+   * - ``remove-big-seeds``
+     - the largest torrents
+   * - ``remove-small-seeds``
+     - the smallest torrents
+   * - ``remove-active-seeds``
+     - the most recently active torrents
+   * - ``remove-inactive-seeds``
+     - the longest inactive torrents
+   * - ``remove-fast-upload-seeds``
+     - the torrents uploading fastest right now
+   * - ``remove-slow-upload-seeds``
+     - the torrents uploading slowest right now
+
+Example: keep at least 50 GiB free, removing the oldest torrents first.
+
+.. code-block:: yaml
+
+   strategies:
+     keep_disk_free:
+       remote_free_space:
+         min: 50
+         path: /home/user/torrents
+         action: remove-old-seeds
+
+If the client can't report the free space (for example Deluge with a path that doesn't exist on the
+server), the condition is skipped with a warning and **nothing is removed**.
+
+The ``remove`` expression
++++++++++++++++++++++++++
+
+For combined rules, use ``remove`` with an expression:
+
+.. code-block:: yaml
+
+   remove: (ratio > 1 and seeding_time > 604800) or create_time > 2592000
+
+* Comparisons: ``<parameter> <operator> <number>``, where the operator is ``<``, ``>`` or ``=``.
+* Combine with ``and`` / ``or``. Use parentheses to group. ``and`` and ``or`` have the **same** priority
+  and are read left to right, so always add parentheses when you mix them.
+* Numbers must be zero or positive (no minus sign). Decimals are allowed, for example ``ratio > 1.5``.
+
+Parameters for ``remove``:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Parameter
+     - Unit
+     - Notes
+   * - ``ratio``
+     -
+     -
+   * - ``seeding_time``, ``downloading_time``, ``create_time``, ``last_activity``
+     - seconds
+     -
+   * - ``size``, ``upload``, ``download``
+     - GiB
+     -
+   * - ``upload_ratio``
+     -
+     - uploaded / size
+   * - ``progress``
+     - percent
+     -
+   * - ``seeder``, ``leecher``
+     -
+     - in the swarm
+   * - ``connected_seeder``, ``connected_leecher``
+     -
+     - downloading or seeding torrents only
+   * - ``download_speed``
+     - KiB/s
+     - downloading torrents only
+   * - ``upload_speed``
+     - KiB/s
+     - downloading or seeding torrents only
+   * - ``average_downloadspeed``, ``average_uploadspeed``
+     - KiB/s
+     -
+
+How strategies combine
+++++++++++++++++++++++
+
+* Inside a strategy, conditions are applied in the order they're written; each one only looks at the
+  torrents the previous ones kept. A torrent is removed if **any** condition matches.
+* A strategy with filters but no condition removes nothing.
+* With several strategies, the removed torrents are all strategies' results added together.
+* Each strategy sees **all** torrents, including ones another strategy is already removing. Keep
+  ``free_space``, ``remote_free_space``, ``seed_size`` and ``maximum_number`` in a single strategy, or they
+  may remove more than needed.
+* An unknown key (a typo such as ``seeding_tme``) is reported as a warning and ignored.
+
+Deleting data
++++++++++++++
+
+``delete_data: true`` removes the downloaded files together with the torrent. The default ``false`` only
+removes the torrent from the client and keeps the files. This setting applies to the whole task.
+
+Sharing a strategy between tasks
+++++++++++++++++++++++++++++++++
+
+YAML anchors (``&name``) and aliases (``*name``) let several tasks, for example one per user on a shared
+seedbox, use the same strategy:
+
+.. code-block:: yaml
+
+   alice:
+     client: qbittorrent
+     host: http://127.0.0.1:8080
+     username: alice
+     password: $(ALICE_PASS)
+     strategies:
+       cleanup: &cleanup
+         excluded_categories: keep
+         remove: ratio > 2 or seeding_time > 1209600
+     delete_data: true
+
+   bob:
+     client: qbittorrent
+     host: http://127.0.0.1:8081
+     username: bob
+     password: $(BOB_PASS)
+     strategies:
+       cleanup: *cleanup
+     delete_data: true
+
+
+Examples
+--------
+
+**Private tracker rules.** Seed torrents from ``tracker.private.example`` for at least 10 days *and* to a ratio of
+1, and clean up everything else after 2 days of seeding:
+
+.. code-block:: yaml
+
+   seedbox:
+     client: qbittorrent
+     host: http://127.0.0.1:8080
+     username: admin
+     password: $(QBT_PASS)
+     strategies:
+       private_tracker:
+         trackers: tracker.private.example
+         remove: seeding_time > 864000 and ratio > 1
+       everything_else:
+         all_trackers: true
+         excluded_trackers: tracker.private.example
+         seeding_time: 172800
+     delete_data: true
+
+**Sonarr / Radarr categories.** Remove finished ``tv-sonarr`` and ``radarr`` torrents after 7 days of seeding,
+never touch the ``keep`` category:
+
+.. code-block:: yaml
+
+   seedbox:
+     client: qbittorrent
+     host: http://127.0.0.1:8080
+     username: admin
+     password: $(QBT_PASS)
+     strategies:
+       arr_cleanup:
+         categories:
+           - tv-sonarr
+           - radarr
+         excluded_categories: keep
+         seeding_time: 604800
+     delete_data: true
+
+**Dead downloads.** Remove stalled downloads (no peers) that were added more than a day ago:
+
+.. code-block:: yaml
+
+   strategies:
+     dead_downloads:
+       status: StalledDownload
+       remove: create_time > 86400 and progress < 100
+
+**Paused and errored torrents.** Remove torrents that are stopped or in an error state and were added more
+than an hour ago (qBittorrent 5.x's ``stoppedUP``/``stoppedDL`` count as ``Paused``):
+
+.. code-block:: yaml
+
+   strategies:
+     stopped:
+       status:
+         - Paused
+         - Error
+       create_time: 3600
+
+**Deluge with labels and a disk limit.**
+
+.. code-block:: yaml
+
+   deluge_box:
+     client: deluge
+     host: 127.0.0.1:58846
+     username: localclient
+     password: $(DELUGE_PASS)
+     strategies:
+       movies:
+         categories: movies
+         ratio: 2
+       disk:
+         remote_free_space:
+           min: 100
+           path: /home/user/downloads
+           action: remove-old-seeds
+     delete_data: true
+
+
+Command-line options
+--------------------
+
+.. list-table::
+   :header-rows: 1
+
+   * - Option
+     - Short
+     - Description
+   * - ``--view``
+     - ``-v``
+     - Preview only: show what would be removed, remove nothing
+   * - ``--conf=PATH``
+     - ``-c PATH``
+     - Configuration file (default: ``config.yml`` in the current directory)
+   * - ``--task=NAME``
+     - ``-t NAME``
+     - Run only this task
+   * - ``--log=DIR``
+     - ``-l DIR``
+     - Folder for log files (created if missing; default: current directory)
+   * - ``--debug``
+     - ``-d``
+     - Write detailed debug logs (passwords are masked)
+
+Logs are written to ``autoremove.YYYY-MM-DD.log`` in the log folder and printed to the terminal.
+
+The **exit code** is ``0`` when every task succeeded and ``1`` when any task failed (wrong password,
+client unreachable, invalid configuration...), so cron and systemd can detect failures.
+
+
+Running on a schedule
+---------------------
+
+With cron
++++++++++
+
+Run ``crontab -e`` as the user that owns the configuration and add a line. This runs every 15 minutes:
+
+::
+
+    */15 * * * * $HOME/.local/bin/autoremove-torrents --conf=$HOME/autoremove-torrents/config.yml --log=$HOME/autoremove-torrents/logs
+
+cron has a minimal ``PATH``, so use the full path to the command: ``~/.local/bin/autoremove-torrents``
+for pipx, or ``~/autoremove-venv/bin/autoremove-torrents`` for a virtual environment. Check it with
+``command -v autoremove-torrents``.
+
+If the configuration uses ``$(VARIABLE)`` values, define the variables at the top of the crontab
+(``QBT_PASS=...``) or call a small wrapper script that exports them.
+
+With a systemd timer
+++++++++++++++++++++
+
+``~/.config/systemd/user/autoremove-torrents.service``:
+
+.. code-block:: ini
+
+   [Unit]
+   Description=Remove torrents with autoremove-torrents
+
+   [Service]
+   Type=oneshot
+   ExecStart=%h/.local/bin/autoremove-torrents --conf=%h/autoremove-torrents/config.yml --log=%h/autoremove-torrents/logs
+
+``~/.config/systemd/user/autoremove-torrents.timer``:
+
+.. code-block:: ini
+
+   [Unit]
+   Description=Run autoremove-torrents every 15 minutes
+
+   [Timer]
+   OnBootSec=5min
+   OnUnitActiveSec=15min
+
+   [Install]
+   WantedBy=timers.target
+
+Enable it (and let user timers run while you're logged out)::
+
+    systemctl --user daemon-reload
+    systemctl --user enable --now autoremove-torrents.timer
+    sudo loginctl enable-linger "$USER"
+
+Check results with ``systemctl --user status autoremove-torrents.service`` and
+``journalctl --user -u autoremove-torrents.service``.
+
+
+Seedbox guide: swizzin and QuickBox
+-----------------------------------
+
+* Install as the seedbox user (not root) with ``pipx`` as shown above, and keep the configuration in that
+  user's home folder.
+* Point ``host`` at the client running on the box itself, for example ``http://127.0.0.1:<port>`` for
+  qBittorrent or ``127.0.0.1:<daemon port>`` for Deluge, rather than the public HTTPS address behind the web
+  server. It's faster, and avoids certificate and reverse-proxy problems.
+* Each user usually has their own qBittorrent or Deluge instance with its own port. Look it up in that
+  user's ``~/.config/qBittorrent/qBittorrent.conf`` (``WebUI\Port``) or ``~/.config/deluge/core.conf``
+  (``daemon_port``), and make one task per instance.
+* If torrents are managed by Sonarr/Radarr, a torrent can disappear while autoremove-torrents is reading the
+  list. That is handled: the torrent is skipped with a warning.
+* Start with ``--view`` and ``delete_data: false``. Switch to ``delete_data: true`` once the preview is right.
+
+
+Client-specific notes
+---------------------
+
+qBittorrent
++++++++++++
+
+* qBittorrent 5.0 renamed ``pausedUP``/``pausedDL`` to ``stoppedUP``/``stoppedDL``. Both are treated as
+  ``Paused``, so the same configuration works on 4.x and 5.x.
+* ``remote_free_space`` ignores ``path`` and uses the free space of qBittorrent's default save folder.
+* ``last_activity: Never`` can't detect never-active torrents on qBittorrent, because qBittorrent reports
+  the time the torrent was added instead of "never". Instead, remove torrents that have uploaded nothing since
+  they were added, for example ``remove: create_time > 86400 and upload = 0``.
+* Categories are supported; qBittorrent *tags* are not.
+* The tracker list includes the special ``** [DHT] **``, ``** [PeX] **`` and ``** [LSD] **`` entries.
+  They never match a real tracker hostname.
+* API keys (qBittorrent 5.2+): create one in the WebUI settings if your version shows the option, or with
+  the ``/api/v2/app/rotateAPIKey`` API endpoint, and set ``api_key`` in the task.
+
+Deluge
+++++++
+
+* Categories require the **Label** plugin. Torrents without a label have no category.
+* ``StalledUpload`` and ``StalledDownload`` are qBittorrent-only; on Deluge they match nothing.
+* ``last_activity`` needs Deluge 2.x. ``last_activity: Never`` works on Deluge.
+* ``remote_free_space`` checks the ``path`` you give on the Deluge server. If the path doesn't exist, the
+  condition is skipped.
+
+
+Troubleshooting
+---------------
+
+Run with ``--view --debug`` to see every torrent, which filter or condition kept or removed it, and the full
+error. Common problems:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Message
+     - Cause and fix
+   * - ``Wrong username or password``
+     - Check the WebUI (qBittorrent) or ``auth`` file (Deluge) credentials. Put passwords with special
+       characters in quotes: ``password: "p@ss: #word"``.
+   * - ``Wrong username or password (HTTP 401)`` although the password is right
+     - qBittorrent rejected the request because of **Host header validation** or CSRF protection, usually
+       behind a reverse proxy. Use ``http://127.0.0.1:<port>`` instead, or add the host name under
+       **Options → WebUI → Server domains**.
+   * - ``Your IP address is banned ... (HTTP 403)``
+     - Too many failed logins. Wait for the ban to expire (or restart qBittorrent), then fix the password.
+   * - ``ConnectionFailure`` / ``Connection refused``
+     - Wrong host or port, the client isn't running, or (Deluge) remote connections aren't allowed.
+   * - ``SSLError`` / ``CERTIFICATE_VERIFY_FAILED``
+     - The HTTPS address uses a self-signed certificate. Connect to the local ``http://127.0.0.1:<port>``
+       address instead.
+   * - ``Incompatible qbittorrent client``
+     - ``host`` doesn't point at a qBittorrent WebUI (check the port and any path).
+   * - ``The client ... is not supported``
+     - ``client`` must be ``qbittorrent`` or ``deluge``. Transmission and μTorrent were removed.
+   * - ``Unknown option '...' in strategy``
+     - A misspelled filter or condition. Fix the key; until then it's ignored.
+   * - ``Illegal character '-'``
+     - Negative numbers aren't allowed in ``remove`` expressions.
+   * - ``Torrent ... disappeared during scanning; skipped``
+     - Harmless: another program removed the torrent during the run.
+   * - ``externally-managed-environment`` during install
+     - Install with ``pipx`` or a virtual environment (see `Installation`_).
+   * - Nothing is removed
+     - Check that the strategy has at least one condition, that the filters match (status and category
+       names), and run with ``--view --debug``.
+
+
+Changes in this fork
+--------------------
+
+Compared with the original project's 1.5.5:
+
+* **qBittorrent 5.2+ login.** Newer qBittorrent answers a successful login with HTTP 204 and a wrong
+  password with HTTP 401. Version 1.5.5 treated 204 as a failure and couldn't log in at all.
+* **qBittorrent API keys.** New ``api_key`` option for qBittorrent 5.2+.
+* **qBittorrent 5.x states.** ``stoppedUP``/``stoppedDL`` count as ``Paused``, ``forcedUP`` as
+  ``Uploading``, ``forcedDL``/``metaDL``/``forcedMetaDL`` as ``Downloading``, ``missingFiles`` as ``Error``
+  and ``checkingResumeData`` as ``Checking``. They used to be ``Unknown``, so ``status`` filters missed them.
+* **Torrents removed during a run** (by Sonarr/Radarr or the client's share limits) are skipped instead
+  of failing the whole task. Applies to qBittorrent and Deluge.
+* **Free space safety.** Deluge returns ``-1`` for a path that doesn't exist. That used to look like a full
+  disk and torrents were removed; the condition is now skipped.
+* **Shared strategies (YAML anchors).** The program changed the strategy settings in memory, so the second
+  task using the same anchored strategy silently removed nothing. Fixed.
+* **``downloading_time``** now works for qBittorrent and Deluge (it was never set before).
+* **Deluge.** ``last_activity`` treated "active right now" as "never active"; unknown states crashed the run;
+  ``StalledUpload``/``StalledDownload`` filters crashed; ``host`` now also accepts IPv6 and a ``scheme://``
+  prefix.
+* **Timeouts.** Every request to qBittorrent and Deluge times out after 60 seconds, so a hung client can't
+  block cron forever.
+* **``upload_ratio``** no longer crashes on magnet links still fetching metadata (size 0).
+* **Exit code** is now ``1`` when a task fails. Clear errors for an empty configuration, an unknown task
+  name and an unsupported client. The log folder is created if it doesn't exist.
+* **Warnings for unknown strategy keys** instead of silently ignoring typos.
+* **Passwords are masked** in ``--debug`` logs.
+* **Installation.** No more ``enum34`` (a Python 2 backport) installed on Python 3; installs cleanly with
+  pipx on Debian 12/13 and Ubuntu 22.04/24.04.
+* **Removed Transmission and μTorrent support.**
+
+How these were verified: unit tests, plus real qBittorrent 5.3.1, qBittorrent 4.6.7 and Deluge 2.2.0
+servers with torrents in seeding, stopped/paused, stalled, missing-data and fetching-metadata states, including
+real removal with data. Installation was tested on Debian 12, Debian 13, Ubuntu 22.04 and Ubuntu 24.04.
+
+Earlier changes are in the original `changelog`_.
+
+.. _changelog: https://autoremove-torrents.readthedocs.io/en/latest/changelog.html
+
+
+Credits and license
+-------------------
+
+Originally written by `jerrymakesjelly`_ and contributors. Released under the MIT License; see ``LICENSE``.
+
+.. _jerrymakesjelly: https://github.com/jerrymakesjelly/autoremove-torrents

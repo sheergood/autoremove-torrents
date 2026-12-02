@@ -4,7 +4,7 @@
 
 这个程序可以帮助你删除种子。现在你再也不用担心你的磁盘空间了——通过你设置的策略，程序会帮你检查每一个种子是否满足删除的条件；如果是，那就自动地删除它。
 
-这个程序支持 qBittorrent、Transmission 或 μTorrent。 如果你喜欢，可以点个星星 :star2: :)
+这个程序支持 qBittorrent 和 Deluge（已移除 Transmission 和 μTorrent 支持）。完整说明、安装方法（Debian/Ubuntu 推荐使用 pipx）和本分支的修复内容请看英文版 README。如果你喜欢，可以点个星星 :star2: :)
 
 文档：https://autoremove-torrents.readthedocs.io/zh_CN/latest/
 
@@ -35,21 +35,15 @@
 -------------
 安装
 +++++++++++++++++++
-从 pip 安装
-^^^^^^^^^^^^^^^^^
+使用 pipx 安装（推荐，适用于 Debian 12+/Ubuntu 22.04+）
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ::
 
-    pip install autoremove-torrents
+    sudo apt install pipx git
+    pipx ensurepath
+    pipx install git+https://github.com/sheergood/autoremove-torrents.git
 
-或者
-
-从 GitHub 安装
-^^^^^^^^^^^^^^^^^^^^
-::
-
-    git clone https://github.com/jerrymakesjelly/autoremove-torrents.git
-    cd autoremove-torrents
-    python3 setup.py install
+注意：PyPI 上的 ``autoremove-torrents`` 是原项目的 1.5.5 版本，不包含本分支的修复（例如无法登录 qBittorrent 5.2 及以上版本）。
 
 
 编写配置文件

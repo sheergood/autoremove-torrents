@@ -6,23 +6,37 @@ Install and Run
 Install
 -------
 
-There are two ways to install ``autoremove-torrents``, but I highly recommend installing from pip. 
+On Debian 12+, Ubuntu 23.04+ and other recent distributions, ``pip install`` outside a virtual
+environment is blocked (PEP 668, "externally-managed-environment"). Use ``pipx`` instead; it installs
+the program in its own virtual environment and puts the command on your ``PATH``.
 
-Install from pip
-++++++++++++++++
-
-.. code-block:: bash
-
-   pip install autoremove-torrents
-
-Install from GitHub
-+++++++++++++++++++
+Install with pipx (recommended)
++++++++++++++++++++++++++++++++
 
 .. code-block:: bash
 
-   git clone https://github.com/jerrymakesjelly/autoremove-torrents.git
+   sudo apt install pipx
+   pipx ensurepath
+   pipx install git+https://github.com/sheergood/autoremove-torrents.git
+
+Install in a virtual environment
+++++++++++++++++++++++++++++++++
+
+.. code-block:: bash
+
+   sudo apt install python3-venv
+   python3 -m venv ~/autoremove-venv
+   ~/autoremove-venv/bin/pip install git+https://github.com/sheergood/autoremove-torrents.git
+   # The command is ~/autoremove-venv/bin/autoremove-torrents
+
+Install from a local clone
+++++++++++++++++++++++++++
+
+.. code-block:: bash
+
+   git clone https://github.com/sheergood/autoremove-torrents.git
    cd autoremove-torrents
-   python3 setup.py install
+   pipx install .
 
 Run
 ---
@@ -64,6 +78,8 @@ Arguments List
      - `-d`
      - Enable debug mode and output more logs.
 
+The exit code is ``0`` when every task succeeded and ``1`` when a task failed, so cron or systemd can detect failures.
+
 For example:
 
 .. code-block:: bash
@@ -83,10 +99,12 @@ Uninstall
 Uninstall from pip
 ++++++++++++++++++
 
-If your autoremove-torrents was installed via pip, you can simply uninstall it by using pip:
+If your autoremove-torrents was installed via pipx or pip, you can simply uninstall it:
 
 .. code-block:: bash
 
+    pipx uninstall autoremove-torrents
+    # or, inside the virtual environment
     pip uninstall autoremove-torrents
 
 
