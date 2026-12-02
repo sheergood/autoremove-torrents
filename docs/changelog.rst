@@ -21,6 +21,11 @@ Version 1.6.0 (sheergood fork)
 * 60-second timeout on every request; exit code 1 when a task fails; warnings for unknown strategy keys;
   passwords masked in debug logs; the log directory is created if needed.
 * Packaging: don't install ``enum34`` on Python 3; install with pipx on Debian/Ubuntu.
+* Check that removed data is really deleted: report leftover files, qBittorrent's deletion errors (e.g. permission
+  denied), qBittorrent 5.x "move to trash" mode and hard-linked files.
+* ``delete_data`` per strategy; invalid ``delete_data`` values are rejected.
+* Warn about ``progress`` values between 0 and 1 (it is a percentage) and ``free_space`` paths on a different disk
+  than the torrents.
 * Remove Transmission and μTorrent support.
 
 Version 1.5.5

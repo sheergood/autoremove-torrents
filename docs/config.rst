@@ -651,6 +651,14 @@ Part 4: Delete data
 
 Determine whether to delete data at the same time. If this field isn't specificed, the default value is ``false``.
 
+``delete_data`` is normally set at the task level. A strategy can override it with its own ``delete_data``; if several
+strategies remove the same torrent, its data is deleted when any of them says ``true``. The value must be ``true`` or
+``false`` (``yes``/``no`` also work); other values stop the task with an error.
+
+After removing torrents with their data, the program waits up to 30 seconds for the client to delete the files and
+reports files that are still on disk, the client's own deletion errors (qBittorrent), qBittorrent 5.x's "move files to
+trash" mode, and files with other hard links that won't free disk space.
+
 The Last Step...
 ----------------
 

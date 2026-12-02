@@ -381,7 +381,7 @@ the conditions in the strategy.** Times are in seconds, sizes in GiB, speeds in 
        skipped)
      -
    * - ``max_progress``
-     - download progress is greater than the value
+     - download progress is greater than the value (``98`` = 98 %, not ``0.98``)
      - percent (0-100)
    * - ``max_seeder``
      - number of seeders in the swarm is greater than the value
@@ -459,16 +459,32 @@ These conditions remove torrents one by one, in the order given by ``action``, u
    * - ``remove-slow-upload-seeds``
      - the torrents uploading slowest right now
 
-Example: keep at least 50 GiB free, removing the oldest torrents first.
+Example: keep at least 50 GiB free, removing the oldest finished torrents first.
 
 .. code-block:: yaml
 
    strategies:
      keep_disk_free:
+       status: Uploading            # only finished torrents; never cut running downloads
        remote_free_space:
          min: 50
          path: /home/user/torrents
          action: remove-old-seeds
+
+Getting free-space rules right:
+
+* ``path`` must be on the **same disk/partition as your torrents**. Don't use ``/`` unless the torrents are
+  stored on the root partition: many servers keep the data on a separate ``/home`` disk, and then ``/`` never
+  fills up while the data disk does. Use your download folder, for example ``/home/user/torrents``.
+  If they differ, autoremove-torrents warns you. Check with ``df -h /home/user/torrents``.
+* With qBittorrent, ``remote_free_space`` is the simplest choice. It uses the free space qBittorrent itself
+  reports for its default save folder, whatever ``path`` says.
+* Add a ``status`` filter (usually ``Uploading``). Without one, *every* matching torrent is a candidate,
+  including downloads that started a minute ago.
+* ``min`` must be reachable. Removal assumes each removed torrent frees its full size. If ``min`` is more
+  than the disk can ever have free, every matching torrent is removed on every run. The space isn't freed at
+  all when files are hard-linked elsewhere or moved to the trash (see
+  `Files stay on disk after removal`_).
 
 If the client can't report the free space (for example Deluge with a path that doesn't exist on the
 server), the condition is skipped with a warning and **nothing is removed**.
@@ -509,7 +525,7 @@ Parameters for ``remove``:
      - uploaded / size
    * - ``progress``
      - percent
-     -
+     - **0 to 100**: ``progress > 98`` means more than 98 %. ``0.98`` would mean 0.98 % (you get a warning).
    * - ``seeder``, ``leecher``
      -
      - in the swarm
@@ -542,7 +558,34 @@ Deleting data
 +++++++++++++
 
 ``delete_data: true`` removes the downloaded files together with the torrent. The default ``false`` only
-removes the torrent from the client and keeps the files. This setting applies to the whole task.
+removes the torrent from the client and keeps the files.
+
+* Put ``delete_data`` at the **task** level (same indentation as ``strategies``) to apply it to every strategy.
+* A strategy can override it with its own ``delete_data``. If several strategies remove the same torrent,
+  its data is deleted when any of them says ``true``.
+* The value must be ``true`` or ``false`` (``yes``/``no`` also work). Anything else stops the task with an
+  error, so a typo can never silently keep or delete files.
+
+.. code-block:: yaml
+
+   my_seedbox:
+     client: qbittorrent
+     host: http://127.0.0.1:8080
+     username: admin
+     password: $(QBT_PASS)
+     delete_data: true            # default for all strategies
+     strategies:
+       dead_downloads:
+         status: StalledDownload
+         remove: progress = 0 and create_time > 900
+       remove_but_keep_files:
+         categories: archive
+         seeding_time: 604800
+         delete_data: false       # only this strategy keeps the files
+
+The client deletes the files, not autoremove-torrents, and it does so in the background. So after removing
+torrents with their data, autoremove-torrents waits up to 30 seconds and **checks that the files are really
+gone**. It reports anything left behind, and why. See `Files stay on disk after removal`_.
 
 Sharing a strategy between tasks
 ++++++++++++++++++++++++++++++++
@@ -595,6 +638,47 @@ Examples
          excluded_trackers: tracker.private.example
          seeding_time: 172800
      delete_data: true
+
+**Private tracker racing box.** Clean up dead and slow downloads, seed finished torrents for 3 hours, and keep
+250 GiB free on the data disk:
+
+.. code-block:: yaml
+
+   racing:
+     client: qbittorrent
+     host: http://127.0.0.1:10105
+     username: $(QBT_USER)
+     password: $(QBT_PASS)
+     delete_data: true
+     strategies:
+       dead:                      # nothing downloaded after 15 minutes
+         categories: [IPT, TL]
+         status: Downloading
+         remove: progress = 0 and create_time > 900
+       stuck_near_end:            # over 98 % but not finished after 30 minutes
+         categories: [IPT, TL]
+         status: Downloading
+         remove: progress > 98 and create_time > 1800
+       slow:                      # under 10 % after 30 minutes
+         categories: [IPT, TL]
+         status: Downloading
+         remove: progress < 10 and create_time > 1800
+       seeded:                    # finished torrents, after 3 hours of seeding
+         categories: [IPT, TL]
+         status:
+           - Uploading            # includes stalled seeds
+           - Paused               # seeds stopped by qBittorrent's own share limits
+         remove: seeding_time > 10800
+       disk_space:                # free space on the disk qBittorrent saves to
+         categories: [IPT, TL]
+         status: [Uploading, Paused]
+         remote_free_space:
+           min: 250
+           path: /home/user/torrents
+           action: remove-inactive-seeds
+
+``Downloading`` already includes ``StalledDownload`` (and qBittorrent's forced and metadata states), so
+listing both isn't needed.
 
 **Sonarr / Radarr categories.** Remove finished ``tv-sonarr`` and ``radarr`` torrents after 7 days of seeding,
 never touch the ``keep`` category:
@@ -826,10 +910,56 @@ error. Common problems:
      - Harmless: another program removed the torrent during the run.
    * - ``externally-managed-environment`` during install
      - Install with ``pipx`` or a virtual environment (see `Installation`_).
+   * - ``progress is a percentage from 0 to 100``
+     - Write ``progress > 98`` for 98 %. ``0.98`` means 0.98 %.
+   * - ``free_space checks ..., but the torrents are on a different disk``
+     - ``path`` is on another partition than the torrents. Point it at the download folder or use
+       ``remote_free_space``.
+   * - Torrent removed but the disk is still full
+     - See `Files stay on disk after removal`_.
    * - Nothing is removed
      - Check that the strategy has at least one condition, that the filters match (status and category
        names), and run with ``--view --debug``.
 
+
+Files stay on disk after removal
+++++++++++++++++++++++++++++++++
+
+The torrent is gone from the client, but the disk is still full. After each removal with ``delete_data``,
+autoremove-torrents checks this and logs the reason. Possible causes, all reproduced on real qBittorrent
+4.6 and 5.3 servers:
+
+.. list-table::
+   :header-rows: 1
+
+   * - What you see in the log
+     - Cause
+     - Fix
+   * - ``qBittorrent is set to MOVE removed files TO THE TRASH``
+     - qBittorrent 5.x **Options → Advanced → Torrent content removing mode** is "Move files to trash". The
+       files end up in the trash folder (for example ``~/.local/share/Trash``) and keep using space.
+     - Set it to "Delete files permanently", and empty the trash folder.
+   * - ``The client failed to delete the files of ...: ... "Permission denied"``
+     - qBittorrent runs as a user that may not delete those files, for example files created or changed by
+       another user or service.
+     - Make the download folder and its files owned by (or writable for) the user running the client.
+   * - ``... are still on disk (the client only deletes the files that belong to the torrent ...)``
+       (qBittorrent 4.x also logs ``Directory not empty``)
+     - The folder contains extra files that aren't part of the torrent, typically archives extracted by
+       unpackerr or Sonarr/Radarr, or added subtitles. Clients never delete files they didn't download.
+     - Extract to a different folder, or clean those files up separately.
+   * - ``... have other hard links, e.g. in a Sonarr/Radarr library``
+     - Sonarr/Radarr imported the download as a hard link. Both names point to the same data, so the space is
+       only freed when the library copy is deleted too.
+     - Expected when you keep the media. If you don't, delete the library copy too.
+   * - No message, files remain
+     - ``delete_data`` isn't ``true`` for that torrent. Older versions silently ignored it when it was placed
+       inside a strategy or misspelled. This version supports it per strategy and stops on invalid values.
+     - Check the indentation and spelling (see `Deleting data`_).
+
+The local file check only works when autoremove-torrents runs on the same machine as the client and sees
+the same paths (the usual seedbox setup). The trash warning and the client's own error messages are reported
+either way (qBittorrent).
 
 Changes in this fork
 --------------------
@@ -861,6 +991,13 @@ Compared with the original project's 1.5.5:
 * **Passwords are masked** in ``--debug`` logs.
 * **Installation.** No more ``enum34`` (a Python 2 backport) installed on Python 3; installs cleanly with
   pipx on Debian 12/13 and Ubuntu 22.04/24.04.
+* **Checks that removed data is really gone.** After removing torrents with ``delete_data``, the program
+  waits for the client to delete the files and reports leftovers. It reports qBittorrent's own deletion
+  errors (e.g. "Permission denied"), the qBittorrent 5.x "move to trash" setting, files kept because they
+  aren't part of the torrent, and hard-linked files that won't free space.
+* **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
+* **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
+  ``free_space`` path on a different disk than the torrents.
 * **Removed Transmission and μTorrent support.**
 
 How these were verified: unit tests, plus real qBittorrent 5.3.1, qBittorrent 4.6.7 and Deluge 2.2.0
