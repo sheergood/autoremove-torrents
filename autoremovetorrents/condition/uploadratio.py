@@ -11,7 +11,9 @@ class UploadRatioCondition(Condition):
 
     def apply(self, client_status, torrents):
         for torrent in torrents:
-            if self.compare(float(torrent.uploaded)/float(torrent.size), self._ratio, self._comparer):
+            # Size is 0 while a magnet link is still fetching metadata
+            if torrent.size > 0 and \
+                self.compare(float(torrent.uploaded)/float(torrent.size), self._ratio, self._comparer):
                 self.remove.add(torrent)
             else:
                 self.remain.add(torrent)
