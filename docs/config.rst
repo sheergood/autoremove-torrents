@@ -45,6 +45,12 @@ Look at the example please, the task block can be divided into 3 parts.
 
 Centainly, the configuration file can contain more than one task blocks, and a task block can contain more than one strategy blocks. Each task block represents a BT client, and each strategy block represents a kind of torrents.
 
+.. note::
+
+   The whole configuration is checked before anything is removed. Unknown keys (typos), duplicate keys, quoted or
+   negative numbers, empty filters, unknown status names and unknown ``action`` values stop the task with an error
+   that names the problem; nothing is removed for that task.
+
 Part 1: Task Name
 -----------------
 
@@ -352,7 +358,7 @@ The first 18 conditions are here. In order to avoid torrents being mistakenly de
 
 Beside these condition, the other 3 remove conditions are here. The rest of the torrents will be removed if they trigger these conditions.
 
-* ``seed_size``: Calculate the total size of the torrents you chosen. If the total size exceeds the limit, some of the torrents will be removed. The following two properties must be specificed.
+* ``seed_size``: Calculate the total size of the torrents you chosen. If the total size exceeds the limit, some of the torrents will be removed: going from the last torrent to be removed (according to ``action``) to the first, each torrent that still fits under the limit is kept and the rest are removed. The following two properties must be specificed.
   
   - ``limit``: Limit of the total size, in GiB.
   - ``action``: Determine which torrents will be removed. Can be the following values:

@@ -5,7 +5,7 @@ from .filter import Filter
 
 class TrackerFilter(Filter):
     def __init__(self, all_tracker, ac, re):
-        Filter.__init__(self, all_tracker, ac, re)
+        Filter.__init__(self, all_tracker, Filter.normalize(ac), Filter.normalize(re))
 
     def apply(self, torrents):
         # Pick accepted torrents
@@ -16,7 +16,7 @@ class TrackerFilter(Filter):
             for torrent in torrents:
                 for tracker in torrent.tracker:
                     hostname = urlparse_(tracker).hostname
-                    if hostname in self._accept or tracker in self._accept:
+                    if hostname in self._accept or tracker.lower() in self._accept:
                         accepts.add(torrent)
         # Pick rejected torrents
         rejects = set()
@@ -24,6 +24,6 @@ class TrackerFilter(Filter):
             for torrent in accepts:
                 for tracker in torrent.tracker:
                     hostname = urlparse_(tracker).hostname
-                    if hostname in self._reject or tracker in self._reject:
+                    if hostname in self._reject or tracker.lower() in self._reject:
                         rejects.add(torrent)
         return accepts.difference(rejects) # Return their difference

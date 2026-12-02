@@ -6,6 +6,7 @@ from . import logger
 from .client.qbittorrent import qBittorrent
 from .client.deluge import Deluge
 from .exception.nosuchclient import NoSuchClient
+from .exception.invalidconfig import InvalidConfig
 from .strategy import Strategy
 from autoremovetorrents.torrent import Torrent
 from .util.parsebool import parse_bool
@@ -15,27 +16,43 @@ from .util.convertbytes import convert_bytes
 # How long to wait (seconds) for the client to delete the files of removed torrents
 DATA_REMOVAL_WAIT = 30
 
+# Keys allowed in a task
+TASK_KEYS = ['client', 'host', 'username', 'password', 'api_key', 'strategies', 'delete_data', 'force_delete']
+
 class Task(object):
     def __init__(self, name, conf, remove_torrents = True):
         # Logger
         self._logger = logger.Logger.register(__name__)
 
-        # Save task name
-        self._name = name
+        # Save task name (YAML may give a number)
+        self._name = str(name)
 
-        # Replace environment variables first
+        if not isinstance(conf, dict):
+            raise InvalidConfig("Task '%s' must contain client, host, strategies..., not %r." % (self._name, conf))
+        # Work on a copy, the same dict may be shared through YAML anchors
+        conf = dict(conf)
+
+        # A typo in a task key (e.g. 'strategy' or 'delete-data') would silently change what happens
+        for key in conf:
+            if key not in TASK_KEYS:
+                raise InvalidConfig("Unknown option '%s' in task '%s'. Valid options: %s." % (
+                    key, self._name, ', '.join(TASK_KEYS)))
+        for key in ('client', 'host'):
+            if not conf.get(key):
+                raise InvalidConfig("Task '%s' is missing '%s'." % (self._name, key))
+
+        # Replace environment variables $(NAME) anywhere in these values; unknown variables are kept as-is
         pattern = re.compile(r'\$\(([^\)]+)\)')
         replace_keys = ['host', 'username', 'password', 'api_key']
         for key in replace_keys:
-            if key in conf:
-                env = pattern.match(str(conf[key]))
-                if env is not None and env.group(1) in os.environ:
-                    conf[key] = os.environ[env.group(1)]
+            if conf.get(key) is not None:
+                conf[key] = pattern.sub(
+                    lambda m: os.environ.get(m.group(1), m.group(0)), str(conf[key]))
 
         # Read configurations
-        self._client_name = conf['client']
+        self._client_name = str(conf['client'])
         self._client = None
-        self._host = conf['host'].rstrip('/')
+        self._host = str(conf['host']).rstrip('/')
         # YAML may parse a numeric password as int, so always use strings
         self._username = str(conf['username']) if conf.get('username') is not None else ''
         self._password = str(conf['password']) if conf.get('password') is not None else ''
@@ -43,13 +60,26 @@ class Task(object):
         self._api_key = str(conf['api_key']) if conf.get('api_key') else None
         self._enabled_remove = remove_torrents
         self._delete_data = parse_bool(conf['delete_data'], 'delete_data') if 'delete_data' in conf else False
-        self._strategies = conf['strategies'] if 'strategies' in conf else []
+
+        # Strategies: build (and validate) them now, before connecting to the client
+        strategies = conf.get('strategies')
+        if strategies is None:
+            strategies = {}
+        if not isinstance(strategies, dict):
+            raise InvalidConfig("'strategies' in task '%s' must contain named strategies, not %r." % (
+                self._name, strategies))
+        self._strategies = [Strategy(strategy_name, strategy_conf)
+            for strategy_name, strategy_conf in strategies.items()]
+        if len(self._strategies) == 0 and 'force_delete' not in conf:
+            self._logger.warning("Task '%s' has no strategies, so it removes nothing.", self._name)
 
         # Torrents
         self._torrents = set()
         self._remove = set()
         # Torrent hash -> whether to delete its data (a strategy can override the task's delete_data)
         self._delete_data_of = {}
+        # False when some torrents or their data could not be removed
+        self._success = True
 
         # Client status
         self._client_status = None
@@ -63,16 +93,12 @@ class Task(object):
                 self._remove.add(torrent_obj)
 
         # Print debug logs
-        self._logger.debug("Configuration of task '%s':" % self._name)
-        self._logger.debug('Client: %s, Host: %s, Username: %s, Password: %s, API key: %s' % (
+        self._logger.debug("Configuration of task '%s':", self._name)
+        self._logger.debug('Client: %s, Host: %s, Username: %s, Password: %s, API key: %s',
             self._client_name, self._host, self._username,
             '*' * len(self._password) if self._password else '(empty)',
-            '(set)' if self._api_key else '(not set)',
-        ))
-        self._logger.debug('Remove Torrents: %s, Remove Torrents and Data: %s' % (
-            self._enabled_remove, self._delete_data
-        ))
-        self._logger.debug('Strategies: %s' % ', '.join(self._strategies))
+            '(set)' if self._api_key else '(not set)')
+        self._logger.debug('Remove Torrents: %s, Remove Torrents and Data: %s', self._enabled_remove, self._delete_data)
 
     # Login client
     def _login(self):
@@ -123,21 +149,35 @@ class Task(object):
 
     # Apply strategies
     def _apply_strategies(self):
-        for strategy_name in self._strategies:
-            strategy = Strategy(strategy_name, self._strategies[strategy_name])
+        for strategy in self._strategies:
             strategy.execute(self._client_status, self._torrents)
             self._remove.update(strategy.remove_list)
             delete_data = self._delete_data if strategy.delete_data is None else strategy.delete_data
             for torrent in strategy.remove_list:
                 # If several strategies remove the same torrent, deleting the data wins
                 self._delete_data_of[torrent.hash] = self._delete_data_of.get(torrent.hash, False) or delete_data
+            # The free space conditions assume removed torrents free their size on disk
+            if not delete_data and strategy.uses_free_space():
+                self._logger.warning("Strategy '%s' uses a free space condition but doesn't delete data, so removing "
+                    "torrents frees no space and every run removes more torrents. Set delete_data: true.",
+                    strategy.name)
 
     # Remove torrents
     def _remove_torrents(self):
         # Group the torrents by whether their data must be deleted too
         groups = {False: {}, True: {}}
+        kept = [t for t in self._torrents if t not in self._remove]
         for torrent in self._remove:
-            groups[self._delete_data_of.get(torrent.hash, self._delete_data)][torrent.hash] = torrent
+            delete_data = self._delete_data_of.get(torrent.hash, self._delete_data)
+            if delete_data:
+                shared_with = Task._shares_files(torrent, kept)
+                if shared_with is not None:
+                    # Cross-seeding: deleting the files would break the torrent that is kept
+                    self._logger.warning('The torrent %s (%s) uses the same files as the torrent %s (%s), which is not '
+                        'being removed (cross-seeding). It will be removed WITHOUT deleting its data.',
+                        torrent.name, torrent.hash[:8], shared_with.name, shared_with.hash[:8])
+                    delete_data = False
+            groups[delete_data][torrent.hash] = torrent
         for delete_data in (False, True):
             if len(groups[delete_data]) > 0:
                 self._remove_group(groups[delete_data], delete_data)
@@ -174,6 +214,8 @@ class Task(object):
                 else 'The torrent %s has been removed.',
                 torrents[hash_].name
             )
+        if len(failed) > 0:
+            self._success = False
         for torrent in failed:
             self._logger.error('The torrent %s and its data cannot be removed. Reason: %s' if delete_data \
                 else 'The torrent %s cannot be removed. Reason: %s',
@@ -202,6 +244,8 @@ class Task(object):
                 errors = self._client.data_removal_errors(context, [t.name for t in torrents.values()])
         except Exception as exc:
             self._logger.debug('Cannot read data removal errors from the client: %s' % exc)
+        if len(errors) > 0:
+            self._success = False
         for name, message in errors.items():
             self._logger.error('The client failed to delete the files of %s: %s' % (name, message))
 
@@ -221,13 +265,31 @@ class Task(object):
                 total, torrents[hash_].name, hint, ', '.join(files), ', ...' if total > len(files) else ''))
 
     # Execute
+    # Return a torrent from `others` whose files are the same as, inside or around torrent's files
+    @staticmethod
+    def _shares_files(torrent, others):
+        path = getattr(torrent, 'content_path', None)
+        if not path:
+            return None
+        path = os.path.normpath(path)
+        for other in others:
+            other_path = getattr(other, 'content_path', None)
+            if not other_path:
+                continue
+            other_path = os.path.normpath(other_path)
+            if path == other_path or other_path.startswith(path + os.sep) or path.startswith(other_path + os.sep):
+                return other
+        return None
+
+    # Execute. Returns False if some torrents or their data could not be removed.
     def execute(self):
-        self._logger.info("Running task '%s'..." % self._name)
+        self._logger.info("Running task '%s'...", self._name)
         self._login()
         self._get_torrents()
         self._apply_strategies()
         if self._enabled_remove:
             self._remove_torrents()
+        return self._success
 
     # Get remaining torrents (for tester)
     def get_remaining_torrents(self):

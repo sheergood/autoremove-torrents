@@ -1,7 +1,7 @@
 test:
   free_space:
     min: 110
-    path:
+    path: /tmp
     action: remove-old-seeds
 remove:
   - Torrent - 4

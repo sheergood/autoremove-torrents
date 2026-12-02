@@ -29,10 +29,10 @@ task:
       maximum_number:
         limit: 100000000
         action: remove-big-seeds
-      min_average_uploadspeed: -1
-      min_connected_leecher: -1
-      min_leecher: -1
-      min_uploadspeed: -1
+      min_average_uploadspeed: 0
+      min_connected_leecher: 0
+      min_leecher: 0
+      min_uploadspeed: 0
       ratio: 100000000
       remove: ratio > 100000000
       seed_size:
