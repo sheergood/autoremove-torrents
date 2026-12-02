@@ -4,8 +4,6 @@ import time
 import re
 from . import logger
 from .client.qbittorrent import qBittorrent
-from .client.transmission import Transmission
-from .client.utorrent import uTorrent
 from .client.deluge import Deluge
 from .exception.nosuchclient import NoSuchClient
 from .strategy import Strategy
@@ -21,7 +19,7 @@ class Task(object):
 
         # Replace environment variables first
         pattern = re.compile(r'\$\(([^\)]+)\)')
-        replace_keys = ['host', 'username', 'password']
+        replace_keys = ['host', 'username', 'password', 'api_key']
         for key in replace_keys:
             if key in conf:
                 env = pattern.match(str(conf[key]))
@@ -32,8 +30,11 @@ class Task(object):
         self._client_name = conf['client']
         self._client = None
         self._host = conf['host'].rstrip('/')
-        self._username = conf['username'] if 'username' in conf else ''
-        self._password = conf['password'] if 'password' in conf else ''
+        # YAML may parse a numeric password as int, so always use strings
+        self._username = str(conf['username']) if conf.get('username') is not None else ''
+        self._password = str(conf['password']) if conf.get('password') is not None else ''
+        # qBittorrent 5.2+ WebUI API key (used instead of username/password)
+        self._api_key = str(conf['api_key']) if conf.get('api_key') else None
         self._enabled_remove = remove_torrents
         self._delete_data = conf['delete_data'] if 'delete_data' in conf else False
         self._strategies = conf['strategies'] if 'strategies' in conf else []
@@ -55,8 +56,10 @@ class Task(object):
 
         # Print debug logs
         self._logger.debug("Configuration of task '%s':" % self._name)
-        self._logger.debug('Client: %s, Host: %s, Username: %s, Password: %s' % (
-            self._client_name, self._host, self._username, '*' * len(self._password) if self._password else '(empty)'
+        self._logger.debug('Client: %s, Host: %s, Username: %s, Password: %s, API key: %s' % (
+            self._client_name, self._host, self._username,
+            '*' * len(self._password) if self._password else '(empty)',
+            '(set)' if self._api_key else '(not set)',
         ))
         self._logger.debug('Remove Torrents: %s, Remove Torrents and Data: %s' % (
             self._enabled_remove, self._delete_data
@@ -69,17 +72,20 @@ class Task(object):
         # Use unicode type for Python 2.7
         clients = {
             u'qbittorrent': qBittorrent,
-            u'transmission': Transmission,
-            u'μtorrent': uTorrent,
-            u'utorrent': uTorrent, # Alias for μTorrent
             u'deluge': Deluge,
         }
         self._client_name = self._client_name.lower() # Set the client name to be case insensitive
         if self._client_name not in clients:
-            raise NoSuchClient("The client `%s` doesn't exist." % self._client_name)
+            raise NoSuchClient("The client `%s` is not supported. Supported clients: %s." % (
+                self._client_name, ', '.join(sorted(clients))))
 
         # Initialize client object
-        self._client = clients[self._client_name](self._host)
+        if self._client_name == u'qbittorrent':
+            self._client = qBittorrent(self._host, api_key = self._api_key)
+        else:
+            if self._api_key:
+                self._logger.warning('api_key is only used by qBittorrent; ignored.')
+            self._client = clients[self._client_name](self._host)
 
         # Login
         self._logger.info('Logging in...')

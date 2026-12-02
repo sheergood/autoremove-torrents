@@ -1,4 +1,10 @@
 #-*- coding:utf-8 -*-
+# qBittorrent WebUI API client
+#
+# Supports the legacy API (qBittorrent 3.x) and the WebUI API v2
+# (qBittorrent 4.1 and later, including 5.x). API reference:
+#   https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)
+#   https://github.com/qbittorrent/qBittorrent/blob/master/WebAPI_Changelog.md
 import requests
 import time
 from .. import logger
@@ -8,6 +14,7 @@ from ..torrentstatus import TorrentStatus
 from ..exception.loginfailure import LoginFailure
 from ..exception.connectionfailure import ConnectionFailure
 from ..exception.incompatibleapi import IncompatibleAPIVersion
+from ..exception.remotefailure import RemoteFailure
 
 # Timeout (seconds) for every request sent to qBittorrent,
 # so a hung WebUI can't block the script (and pile up cron jobs) forever
@@ -19,14 +26,12 @@ class _TimeoutSession(requests.Session):
         return requests.Session.request(self, *args, **kwargs)
 
 class qBittorrent(object):
-    # API Handler for v1
+    # API Handler for v1 (qBittorrent 3.x)
     class qBittorrentAPIHandlerV1(object):
-        def __init__(self, host):
-            # Host
+        def __init__(self, host, session):
             self._host = host
-            # Requests Session
-            self._session = _TimeoutSession()
-        
+            self._session = session
+
         # Check API Compatibility
         def check_compatibility(self):
             request = self._session.get(self._host+'/version/api')
@@ -35,7 +40,7 @@ class qBittorrent(object):
         # Get API major version
         def api_major_version(self):
             return 'v1'
-        
+
         # Get API version
         def api_version(self):
             return self._session.get(self._host+'/version/api')
@@ -43,7 +48,7 @@ class qBittorrent(object):
         # Get client version
         def client_version(self):
             return self._session.get(self._host+'/version/qbittorrent')
-        
+
         # Login
         def login(self, username, password):
             return self._session.post(self._host+'/login', data={'username':username, 'password':password})
@@ -55,32 +60,31 @@ class qBittorrent(object):
         # Get torrent list
         def torrent_list(self):
             return self._session.get(self._host+'/query/torrents')
-        
+
         # Get torrent's generic properties
         def torrent_generic_properties(self, torrent_hash):
             return self._session.get(self._host+'/query/propertiesGeneral/'+torrent_hash)
-        
+
         # Get torrent's tracker
         def torrent_trackers(self, torrent_hash):
             return self._session.get(self._host+'/query/propertiesTrackers/'+torrent_hash)
-        
+
         # Batch Delete torrents
         def delete_torrents(self, torrent_hash_list):
             return self._session.post(self._host+'/command/delete', data={'hashes':'|'.join(torrent_hash_list)})
-        
+
         # Batch Delete torrents and data
         def delete_torrents_and_data(self, torrent_hash_list):
             return self._session.post(self._host+'/command/deletePerm', data={'hashes':'|'.join(torrent_hash_list)})
 
-    # API Handler for v2
+    # API Handler for v2 (qBittorrent 4.1+, 5.x)
     class qBittorrentAPIHandlerV2(object):
-        def __init__(self, host):
-            # Host
+        def __init__(self, host, session):
             self._host = host
-            # Requests Session
-            self._session = _TimeoutSession()
-        
+            self._session = session
+
         # Check API Compatibility
+        # Without a session this endpoint answers 403, which still proves it exists
         def check_compatibility(self):
             request = self._session.get(self._host+'/api/v2/app/webapiVersion')
             return request.status_code != 404 # compatible if API exsits
@@ -88,7 +92,7 @@ class qBittorrent(object):
         # Get API major version
         def api_major_version(self):
             return 'v2'
-        
+
         # Get API version
         def api_version(self):
             return self._session.get(self._host+'/api/v2/app/webapiVersion')
@@ -96,7 +100,7 @@ class qBittorrent(object):
         # Get client version
         def client_version(self):
             return self._session.get(self._host+'/api/v2/app/version')
-        
+
         # Login
         def login(self, username, password):
             return self._session.post(self._host+'/api/v2/auth/login', data={'username':username, 'password':password})
@@ -108,24 +112,27 @@ class qBittorrent(object):
         # Get torrent list
         def torrent_list(self):
             return self._session.get(self._host+'/api/v2/torrents/info')
-        
+
         # Get torrent's generic properties
         def torrent_generic_properties(self, torrent_hash):
             return self._session.get(self._host+'/api/v2/torrents/properties', params={'hash': torrent_hash})
-        
+
         # Get torrent's tracker
         def torrent_trackers(self, torrent_hash):
             return self._session.get(self._host+'/api/v2/torrents/trackers', params={'hash':torrent_hash})
-        
+
         # Batch Delete torrents
+        # The API documents the boolean as the strings 'true'/'false'
         def delete_torrents(self, torrent_hash_list):
-            return self._session.post(self._host+'/api/v2/torrents/delete', data={'hashes':'|'.join(torrent_hash_list), 'deleteFiles': False})
-        
+            return self._session.post(self._host+'/api/v2/torrents/delete',
+                data={'hashes':'|'.join(torrent_hash_list), 'deleteFiles': 'false'})
+
         # Batch Delete torrents and data
         def delete_torrents_and_data(self, torrent_hash_list):
-            return self._session.post(self._host+'/api/v2/torrents/delete', data={'hashes':'|'.join(torrent_hash_list), 'deleteFiles': True})
+            return self._session.post(self._host+'/api/v2/torrents/delete',
+                data={'hashes':'|'.join(torrent_hash_list), 'deleteFiles': 'true'})
 
-    def __init__(self, host):
+    def __init__(self, host, api_key = None):
         # Logger
         self._logger = logger.Logger.register(__name__)
 
@@ -134,32 +141,65 @@ class qBittorrent(object):
         self._refresh_cycle = 30
         self._refresh_time = 0
 
+        # HTTP session shared by the API handlers
+        self._session = _TimeoutSession()
+        # WebUI API key (qBittorrent 5.2+, WebAPI 2.14.1+); replaces username/password
+        self._api_key = api_key
+        if api_key:
+            self._session.headers['Authorization'] = 'Bearer %s' % api_key
+
         # Request Handler
         self._request_handler = None
-        for obj in [self.qBittorrentAPIHandlerV2, self.qBittorrentAPIHandlerV1]: # New version API first
-            handler = obj(host)
-            if handler.check_compatibility():
-                self._request_handler = handler
-                break
+        try:
+            for obj in [self.qBittorrentAPIHandlerV2, self.qBittorrentAPIHandlerV1]: # New version API first
+                handler = obj(host, self._session)
+                if handler.check_compatibility():
+                    self._request_handler = handler
+                    break
+        except requests.exceptions.RequestException as exc:
+            raise ConnectionFailure(str(exc))
         if self._request_handler is None:
             raise IncompatibleAPIVersion('Incompatible qbittorrent client. The current API version may be unsupported.')
 
+    # Send a request and make sure it succeeded
+    @staticmethod
+    def _checked(request, what):
+        if request.status_code == 403:
+            raise RemoteFailure('%s: the server returned HTTP 403 (not logged in, or the session expired).' % what)
+        if request.status_code == 401:
+            raise RemoteFailure('%s: the server returned HTTP 401 (invalid API key, or the request was blocked by '
+                'CSRF/Host header protection).' % what)
+        if request.status_code >= 400:
+            raise RemoteFailure('%s: the server returned HTTP %d.' % (what, request.status_code))
+        return request
+
     # Login to qBittorrent
     def login(self, username, password):
+        # API keys don't use a login session (auth/* endpoints reject them)
+        if self._api_key:
+            return
+
         try:
             request = self._request_handler.login(username, password)
-        except Exception as exc:
+        except requests.exceptions.RequestException as exc:
             raise ConnectionFailure(str(exc))
-        
-        if request.status_code == 200:
-            if request.text == 'Fails.': # Fail
-                raise LoginFailure(request.text)
+
+        # qBittorrent < 5.2: HTTP 200 with body 'Ok.' or 'Fails.'
+        # qBittorrent >= 5.2: HTTP 200/204 on success, 401 on wrong credentials
+        if request.status_code in (200, 204):
+            if request.text.strip() == 'Fails.':
+                raise LoginFailure('Wrong username or password.')
+        elif request.status_code == 401:
+            raise LoginFailure('Wrong username or password (HTTP 401). If the credentials are right, '
+                'check the WebUI "Host header validation" and CSRF settings, or your reverse proxy.')
+        elif request.status_code == 403:
+            raise LoginFailure('Your IP address is banned by qBittorrent after too many failed login attempts (HTTP 403).')
         else:
             raise LoginFailure('The server returned HTTP %d.' % request.status_code)
-    
+
     # Get client status
     def client_status(self):
-        status = self._request_handler.server_state().json()['server_state']
+        status = self._checked(self._request_handler.server_state(), 'Getting server state').json()['server_state']
 
         cs = ClientStatus()
         # Remote free space checker
@@ -170,23 +210,24 @@ class qBittorrent(object):
         # Uploading speed and uploaded size
         cs.upload_speed = status['up_info_speed']
         cs.total_uploaded = status['up_info_data']
-        
+
         return cs
 
     # Get qBittorrent Version
     def version(self):
-        request = self._request_handler.client_version()
+        request = self._checked(self._request_handler.client_version(), 'Getting client version')
         return ('qBittorrent %s' % request.text)
-    
+
     # Get API version
     def api_version(self):
-        return ('%s (%s)' % (self._request_handler.api_version().text, self._request_handler.api_major_version()))
-    
+        request = self._checked(self._request_handler.api_version(), 'Getting API version')
+        return ('%s (%s)' % (request.text, self._request_handler.api_major_version()))
+
     # Get Torrents List
     def torrents_list(self):
         # Request torrents list
         torrent_hash = []
-        request = self._request_handler.torrent_list()
+        request = self._checked(self._request_handler.torrent_list(), 'Getting torrent list')
         result = request.json()
         # Save to cache
         self._torrents_list_cache = result
@@ -195,8 +236,9 @@ class qBittorrent(object):
         for torrent in result:
             torrent_hash.append(torrent['hash'])
         return torrent_hash
-    
+
     # Get Torrent Properties
+    # Returns None if the torrent no longer exists
     def torrent_properties(self, torrent_hash):
         if time.time() - self._refresh_time > self._refresh_cycle: # Out of date
             self.torrents_list()
@@ -207,20 +249,22 @@ class qBittorrent(object):
                 # share limits) since the list was fetched; qBittorrent then answers 404.
                 properties_request = self._request_handler.torrent_generic_properties(torrent_hash)
                 trackers_request = self._request_handler.torrent_trackers(torrent_hash)
-                if properties_request.status_code != 200 or trackers_request.status_code != 200:
+                if properties_request.status_code == 404 or trackers_request.status_code == 404:
                     self._logger.warning('Torrent %s (%s) disappeared during scanning; skipped.' % (torrent['name'], torrent_hash))
                     return None
-                properties = properties_request.json()
-                trackers = trackers_request.json()
+                properties = self._checked(properties_request, 'Getting torrent properties').json()
+                trackers = self._checked(trackers_request, 'Getting torrent trackers').json()
                 # Create torrent object
                 torrent_obj = Torrent()
                 torrent_obj.hash = torrent['hash']
                 torrent_obj.name = torrent['name']
                 # The category list will be empty if a torrent was not specified categories
+                torrent_obj.category = []
                 if 'category' in torrent:
-                    torrent_obj.category = [torrent['category']] if len(torrent['category']) > 0 else []
+                    torrent_obj.category = [torrent['category']] if torrent['category'] else []
                 elif 'label' in torrent:
-                    torrent_obj.category = [torrent['label']] if len(torrent['label']) > 0 else []
+                    torrent_obj.category = [torrent['label']] if torrent['label'] else []
+                # Includes the special '** [DHT] **', '** [PeX] **' and '** [LSD] **' entries
                 torrent_obj.tracker = [tracker['url'] for tracker in trackers]
                 torrent_obj.status = qBittorrent._judge_status(torrent['state'])
                 torrent_obj.stalled = torrent['state'] == 'stalledUP' or torrent['state'] == 'stalledDL'
@@ -245,7 +289,7 @@ class qBittorrent(object):
                 # We need to check the existence
                 if 'last_activity' in torrent:
                     # Convert to time interval since last activity
-                    torrent_obj.last_activity = self._refresh_time - torrent['last_activity'] \
+                    torrent_obj.last_activity = max(self._refresh_time - torrent['last_activity'], 0) \
                         if torrent['last_activity'] > 0 else None
                 torrent_obj.progress = torrent['progress']
 
@@ -257,18 +301,19 @@ class qBittorrent(object):
     def remote_free_space(self, path):
         # Actually the path is ignored
         self._logger.info('Get Free Space: The path is ignored ' +
-            'since qBitorrent does not support to specific a path to check the free space.')
-        status = self._request_handler.server_state().json()['server_state']
+            'since qBittorrent only reports the free space of its default save path.')
+        status = self._checked(self._request_handler.server_state(), 'Getting server state').json()['server_state']
 
         # There is no free space data in qBittorrent 3.x
         if 'free_space_on_disk' in status:
             return status['free_space_on_disk']
         return None
 
-    # Judge Torrent Status (qBittorrent doesn't have stopped status)
+    # Judge Torrent Status
+    # State names: https://github.com/qbittorrent/qBittorrent/blob/master/src/webui/api/serialize/serialize_torrent.cpp
     @staticmethod
     def _judge_status(state):
-        # pausedXX was renamed to stoppedXX in qBittorrent 5.0
+        # pausedXX (qBittorrent < 5.0) was renamed to stoppedXX in qBittorrent 5.0
         if state in ('downloading', 'stalledDL', 'forcedDL', 'metaDL', 'forcedMetaDL'):
             status = TorrentStatus.Downloading
         elif state in ('queuedDL', 'queuedUP'):
@@ -284,13 +329,13 @@ class qBittorrent(object):
         else: # allocating, moving, unknown
             status = TorrentStatus.Unknown
         return status
-    
+
     # Batch Remove Torrents
     # Return values: (success_hash_list, failed_list -> {hash: reason, ...})
     def remove_torrents(self, torrent_hash_list, remove_data):
         request = self._request_handler.delete_torrents_and_data(torrent_hash_list) if remove_data \
             else self._request_handler.delete_torrents(torrent_hash_list)
-        if request.status_code != 200:
+        if request.status_code not in (200, 204):
             return ([], [{
                 'hash': torrent,
                 'reason': 'The server responses HTTP %d.' % request.status_code,

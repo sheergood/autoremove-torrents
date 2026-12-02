@@ -5,7 +5,7 @@ task1:
   password: adminadmin
 
 task2:
-  client: transmission
-  host: mock://transmission
+  client: deluge
+  host: 127.0.0.1:1
   username: adminadmin
   password: adminadminadminadminadmin
