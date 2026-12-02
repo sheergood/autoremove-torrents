@@ -4,7 +4,13 @@ Auto Remove Torrents
 
 This program can help you to remove your torrents. Now you don't need to worry about your disk space - according to your strategies, the program will check each torrent if it satisfies the remove condition; If so, delete it automatically.
 
-This program supports qBittorrent/Transmission/μTorrent. If you like, star it :star2: :)
+This program supports qBittorrent/Transmission/μTorrent/Deluge. If you like, star it :star2: :)
+
+.. note::
+   This is a fork of `jerrymakesjelly/autoremove-torrents`_ with fixes for qBittorrent 5.x and for
+   seedboxes (swizzin, QuickBox). See `Fork changes`_ below.
+
+.. _jerrymakesjelly/autoremove-torrents: https://github.com/jerrymakesjelly/autoremove-torrents
 
 Documentation: https://autoremove-torrents.readthedocs.io/en/latest/
 
@@ -54,6 +60,12 @@ Install from GitHub
     cd autoremove-torrents
     python3 setup.py install
 
+Install this fork (includes the qBittorrent 5.x fixes)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+::
+
+    pip install --upgrade git+https://github.com/sheergood/autoremove-torrents.git
+
 
 Write your configuration file
 ++++++++++++++++++++++++++++++
@@ -89,6 +101,16 @@ Run
 
 If you just want to see which torrents can be removed but don't want to really remove them, use ``--view`` command line argument.
 
+Using it on swizzin / QuickBox
+++++++++++++++++++++++++++++++
+* Point ``host`` at qBittorrent's local WebUI port (for example ``http://127.0.0.1:8080``),
+  not the HTTPS reverse-proxy URL: the proxy may use a self-signed certificate, which makes every run fail.
+* Each user on the box has their own qBittorrent port; use the one for the account you want to clean up.
+* qBittorrent's ``remote_free_space`` always reports the default save folder; the ``path`` setting is ignored.
+* With several strategies in one task, each strategy counts torrents that an earlier strategy already
+  removes, so keep ``free_space``/``remote_free_space``/``maximum_number`` rules in a single strategy.
+* Try your rules with ``--view`` first, then add ``delete_data: true`` once the list looks right.
+
 
 Setting up scheduled tasks
 -----------------------------
@@ -98,7 +120,7 @@ If you want to check whether there is any torrent can be removed every 15 minute
 
 And then, add a line at the end of the file (please confirm the path of the autoremove-torrents and your program)::
 
-*/15 * * * * /usr/bin/autoremove-torrents --conf=/home/jerrymakesjelly/autoremove-torrents/config.yml --log=/home/jerrymakesjelly/autoremove-torrents/logs
+    */15 * * * * /usr/bin/autoremove-torrents --conf=/home/jerrymakesjelly/autoremove-torrents/config.yml --log=/home/jerrymakesjelly/autoremove-torrents/logs
 
 The ``--conf`` indicates the path to the configuration file.
 The ``--log`` argument specifies the path to store the log files (Must be existed).
@@ -108,6 +130,20 @@ Screenshot
 |Screenshot|
 
 .. |Screenshot| image:: https://user-images.githubusercontent.com/6760674/174464634-15743d59-f1dc-41c9-bff6-6d90becaeb67.gif
+
+Fork changes
+--------------
+
+* **qBittorrent 5.x states**: ``stoppedUP``/``stoppedDL`` now count as ``Paused``; ``forcedUP`` as ``Uploading``;
+  ``forcedDL``/``metaDL``/``forcedMetaDL`` as ``Downloading``; ``missingFiles`` as ``Error``;
+  ``checkingResumeData`` as ``Checking``. Previously these were all ``Unknown``, so ``status`` filters missed them.
+* A torrent removed while the script is scanning (by Sonarr/Radarr or qBittorrent's share limits)
+  is now skipped with a warning instead of failing the whole task.
+* The ``downloading_time`` condition now works with qBittorrent.
+* Every request to qBittorrent has a 60-second timeout, so a hung WebUI no longer blocks cron forever.
+* ``upload_ratio`` no longer crashes on magnet links that are still fetching metadata (size 0).
+* ``remote_free_space`` is skipped with a warning when the client doesn't report free space.
+* The password is masked in ``--debug`` logs; no delete request is sent when nothing matches.
 
 Changelog
 --------------
