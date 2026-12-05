@@ -410,7 +410,7 @@ Beside these condition, the other 3 remove conditions are here. The rest of the 
 
    If your autoremove-torrents and your bittorrent client are running on different machines, you need to use ``remote_free_space`` to check the free spaces. Besides, ``free_space`` and ``remote_free_space`` are the same.
 
-   Please note that not all of the clients support checking the specified path. Currently, only Deluge supports it, and the parameter ``path`` in ``remote_free_space`` will be ignored in qBittorrent (it always reports the free space of its default save path). If the client cannot report the free space (for example, Deluge with a path that doesn't exist), the condition is skipped and nothing is removed.
+   Please note that not all of the clients support checking the specified path. Deluge and qBittorrent 5.3+ check ``path``; older qBittorrent versions ignore it and report the free space of their default save path. Space already freed by torrents that other strategies or conditions remove with their data is counted first, and torrents whose files are all hard-linked elsewhere are not removed to free space. If the client cannot report the free space (for example, Deluge with a path that doesn't exist), the condition is skipped and nothing is removed.
 
 Here is an example. For torrents whose categories are xxx or yyy, it removes the torrents which ratio is greater than 1 or seeding time is more than 1209600 seconds:
 
