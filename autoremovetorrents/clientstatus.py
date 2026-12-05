@@ -19,6 +19,7 @@ class ClientStatus(object):
                 attr = getattr(self, prop)
                 if converter is not None:
                     return converter(attr)
+                return attr
             else:
                 return '(Not Provided)'
 

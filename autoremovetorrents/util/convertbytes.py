@@ -1,4 +1,6 @@
 def convert_bytes(byte):
+    if byte is None or byte < 0: # Unknown (clients report -1)
+        return 'unknown'
     units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB', 'ZiB',
         'YiB', 'BiB', 'NiB', 'DiB', 'CiB']
     for x in units:

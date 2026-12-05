@@ -6,7 +6,10 @@ class TorrentNumberCondition(ConditionWithSort):
         self._max_limit = settings['limit']
 
     def apply(self, client_status, torrents):
+        # Torrents already being removed don't count towards the limit
         torrents = list(torrents)
+        already = set(torrent for torrent in torrents if torrent in self.going_away)
+        torrents = [torrent for torrent in torrents if torrent not in self.going_away]
         ConditionWithSort.sort_torrents(self, torrents)
         if self._max_limit == 0:
             self.remove = set(torrents)
@@ -15,3 +18,4 @@ class TorrentNumberCondition(ConditionWithSort):
             self.remain = set(torrents[len(torrents)-self._max_limit:])
         else:
             self.remain = set(torrents)
+        self.remain.update(already)

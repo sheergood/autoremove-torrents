@@ -32,9 +32,39 @@ class Torrent(object):
     def tracker(self, value):
         self._tracker = value
 
+    # The absolute paths of the torrent's files, loaded on first use (None if the client can't tell).
+    # Used when the torrent has no folder of its own, to compare files with other torrents.
+    def set_files_loader(self, loader):
+        self.__dict__.pop('_files', None)
+        self._files_loader = loader
+
+    @property
+    def files(self):
+        if '_files' not in self.__dict__:
+            loader = self.__dict__.get('_files_loader')
+            self._files = loader() if loader is not None else None
+        return self._files
+
+    # Some clients can work out the exact location of the files with an extra request
+    # (e.g. Deluge, when the torrent was given a custom name); done only when data is deleted
+    def set_paths_resolver(self, resolver):
+        self._paths_resolver = resolver
+
+    def resolve_paths(self):
+        resolver = self.__dict__.get('_paths_resolver')
+        if resolver is not None:
+            resolver(self)
+            self.__dict__.pop('_paths_resolver', None)
+
     # Format torrent info
     def __str__(self):
+        return self.describe()
+
+    # load_trackers=False shows trackers only if they are already known (no request to the client)
+    def describe(self, load_trackers = True):
         def disp(prop, converter = None):
+            if prop == 'tracker' and not load_trackers and '_tracker' not in self.__dict__:
+                return '(not loaded)'
             if hasattr(self, prop):
                 if converter is None:
                     return getattr(self, prop)

@@ -275,8 +275,8 @@ Filters choose which torrents a strategy works on. Without any filter, a strateg
    * - ``excluded_categories``
      - Skip torrents in these categories
    * - ``trackers``
-     - Only torrents announcing to these trackers. Use the hostname (``tracker.example.org``) or the full
-       announce URL.
+     - Only torrents announcing to these trackers. Use the hostname (``tracker.example.org``), the site
+       address (``https://tracker.example.org/``), the full announce URL, or the start of it.
    * - ``excluded_trackers``
      - Skip torrents announcing to these trackers
    * - ``status``
@@ -434,8 +434,9 @@ with an error. Otherwise the removed torrents would be arbitrary.
      - the free space of ``path`` **on the machine running autoremove-torrents** is at least ``min``
    * - ``remote_free_space``
      - ``min`` (GiB), ``path``, ``action``
-     - the free space reported **by the client** is at least ``min``. qBittorrent ignores ``path`` and reports
-       its default save folder; Deluge checks ``path``.
+     - the free space reported **by the client** is at least ``min``. Deluge and qBittorrent 5.3+ check
+       ``path`` (a missing path counts as its nearest existing parent folder on qBittorrent); older
+       qBittorrent reports its default save folder.
    * - ``seed_size``
      - ``limit`` (GiB), ``action``
      - the total size of the selected torrents is below ``limit``. It keeps as many torrents as fit: it goes
@@ -487,13 +488,17 @@ Getting free-space rules right:
   stored on the root partition: many servers keep the data on a separate ``/home`` disk, and then ``/`` never
   fills up while the data disk does. Use your download folder, for example ``/home/user/torrents``.
   If they differ, autoremove-torrents warns you. Check with ``df -h /home/user/torrents``.
-* With qBittorrent, ``remote_free_space`` is the simplest choice. It uses the free space qBittorrent itself
-  reports for its default save folder, whatever ``path`` says.
+* With qBittorrent, ``remote_free_space`` is the simplest choice: the free space is measured by qBittorrent
+  itself (for ``path`` on qBittorrent 5.3+, for its default save folder on older versions).
 * Add a ``status`` filter (usually ``Uploading``). Without one, *every* matching torrent is a candidate,
   including downloads that started a minute ago.
 * ``min`` must be reachable. Removal assumes each removed torrent frees its full size. If ``min`` is more
-  than the disk can ever have free, every matching torrent is removed on every run. The space isn't freed at
-  all when files are hard-linked elsewhere or moved to the trash (see
+  than the disk can ever have free, every matching torrent is removed on every run.
+* Space that other strategies (or earlier conditions of the same strategy) already free by deleting torrents
+  with their data is counted first, so the rule only removes what is still missing.
+* Files that are hard-linked elsewhere (e.g. a Sonarr/Radarr library) free nothing, so a torrent whose files
+  are all hard-linked is never removed *to free space* (only measurable when autoremove-torrents runs on the
+  same machine as the client). Space isn't freed either when the client moves files to the trash (see
   `Files stay on disk after removal`_).
 
 If the client can't report the free space (for example Deluge with a path that doesn't exist on the
@@ -512,6 +517,9 @@ For combined rules, use ``remove`` with an expression:
 * Combine with ``and`` / ``or``. Use parentheses to group. ``and`` and ``or`` have the **same** priority
   and are read left to right, so always add parentheses when you mix them.
 * Numbers must be zero or positive (no minus sign). Decimals are allowed, for example ``ratio > 1.5``.
+  The only word allowed in place of a number is ``never``/``none`` in ``last_activity = never``.
+* The expression is checked when the configuration is read: a syntax error, an unknown parameter or a word
+  where a number belongs stops the task before anything is removed.
 
 Parameters for ``remove``:
 
@@ -559,9 +567,9 @@ How strategies combine
   torrents the previous ones kept. A torrent is removed if **any** condition matches.
 * A strategy with filters but no condition removes nothing.
 * With several strategies, the removed torrents are all strategies' results added together.
-* Each strategy sees **all** torrents, including ones another strategy is already removing. Keep
-  ``free_space``, ``remote_free_space``, ``seed_size`` and ``maximum_number`` in a single strategy, or they
-  may remove more than needed.
+* Each strategy sees **all** torrents. The space and count conditions (``free_space``, ``remote_free_space``,
+  ``seed_size``, ``maximum_number``) take into account the torrents that earlier strategies, and earlier
+  conditions of the same strategy, already remove, so they don't remove more than needed.
 * The whole configuration is checked before anything is removed. An unknown key (a typo such as
   ``seeding_tme`` or ``exclude_categories``), a key that appears twice, a quoted number (``"50"``), a negative
   number or an empty filter stops the task with an error that names the problem. Nothing is removed for that
@@ -580,8 +588,8 @@ removes the torrent from the client and keeps the files.
   error, so a typo can never silently keep or delete files.
 * **Cross-seeding is protected.** If a torrent being removed uses the same files (or folder) as a torrent
   that is kept, it is removed *without* deleting its data, with a warning. The other torrent keeps working.
-  This needs the client to report each torrent's own folder, which qBittorrent doesn't do for torrents added
-  with the "Don't create subfolder" layout.
+  Torrents without a folder of their own (qBittorrent's "Don't create subfolder" layout) are compared file by
+  file, and for Deluge the real file list is read when the torrent has a custom name.
 
 .. code-block:: yaml
 
@@ -769,7 +777,8 @@ Command-line options
      - Description
    * - ``--view``
      - ``-v``
-     - Preview only: show what would be removed, remove nothing
+     - Preview only: show what would be removed, and whether with or without its data (cross-seeds
+       protected, space freed). Removes nothing.
    * - ``--conf=PATH``
      - ``-c PATH``
      - Configuration file (default: ``config.yml`` in the current directory)
@@ -883,7 +892,8 @@ qBittorrent
 
 * qBittorrent 5.0 renamed ``pausedUP``/``pausedDL`` to ``stoppedUP``/``stoppedDL``. Both are treated as
   ``Paused``, so the same configuration works on 4.x and 5.x.
-* ``remote_free_space`` ignores ``path`` and uses the free space of qBittorrent's default save folder.
+* ``remote_free_space`` checks ``path`` on qBittorrent 5.3+; older versions report their default save folder.
+* Each run logs out of the WebUI at the end (with a username/password), so runs don't leave sessions open.
 * ``last_activity: Never`` can't detect never-active torrents on qBittorrent, because qBittorrent reports
   the time the torrent was added instead of "never". Instead, remove torrents that have uploaded nothing since
   they were added, for example ``remove: create_time > 86400 and upload = 0``.
@@ -898,6 +908,8 @@ Deluge
 
 * Categories require the **Label** plugin. Torrents without a label have no category.
 * ``StalledUpload`` and ``StalledDownload`` are qBittorrent-only; on Deluge they match nothing.
+* When the tracker doesn't report the swarm (Deluge shows -1 seeds/peers), the connected seeds/peers are used,
+  as qBittorrent does. A torrent with nothing downloaded yet has ratio 0 (Deluge reports -1).
 * ``last_activity`` needs Deluge 2.x. ``last_activity: Never`` works on Deluge.
 * ``remote_free_space`` checks the ``path`` you give on the Deluge server. If the path doesn't exist, the
   condition is skipped.
@@ -1051,6 +1063,21 @@ Compared with the original project's 1.5.5:
 * **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
 * **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
   ``free_space`` path on a different disk than the torrents.
+* **Second audit (1.6.1):**
+
+  - ``remove`` expressions are checked when the configuration is read; a word where a number belongs
+    (``size > big``) used to build a multi-GiB string in memory.
+  - Space and count conditions count what other strategies and conditions already remove (your
+    ``disk_guard`` no longer removes extra seeds after ``seed_window``); hard-linked torrents aren't removed
+    to free space.
+  - Cross-seed protection for torrents without their own folder (compared file by file) and for Deluge
+    torrents with a custom name; leftover check uses the torrent's top folder (qBittorrent ``root_path``).
+  - ``excluded_trackers`` accepts a site address (``https://tracker.example.org/``); deletion errors are no
+    longer blamed on a torrent with a similar name; Deluge's unknown swarm counts (-1) and -1 ratio fixed.
+  - ``--view`` shows the removal plan; qBittorrent 5.3+ checks ``remote_free_space`` ``path``; lighter
+    status requests; logout / disconnect after each run; clearer API key and Deluge host errors;
+    ``--debug`` no longer fetches every torrent's trackers.
+
 * **Removed Transmission and μTorrent support.**
 
 How these were verified: unit tests, plus real qBittorrent 5.3.1, qBittorrent 4.6.7 and Deluge 2.2.0

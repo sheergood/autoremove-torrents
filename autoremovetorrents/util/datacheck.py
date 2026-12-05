@@ -32,6 +32,20 @@ def remaining_files(path, limit = 5, max_count = 10000):
             break
     return files, total
 
+# Bytes that removing the torrent (with its data) actually frees on disk: its size minus files that
+# have other hard links (e.g. a Sonarr/Radarr library copy). Only measurable when the files are visible here.
+def freed_bytes(torrent):
+    cached = torrent.__dict__.get('_freed_bytes')
+    if cached is not None:
+        return cached
+    size = getattr(torrent, 'size', 0) or 0
+    path = getattr(torrent, 'content_path', None)
+    if path and os.path.exists(path):
+        _, linked = hardlinked_files(path)
+        size = max(size - linked, 0)
+    torrent.__dict__['_freed_bytes'] = size
+    return size
+
 def _walk_files(path):
     if os.path.isfile(path) or os.path.islink(path):
         yield path

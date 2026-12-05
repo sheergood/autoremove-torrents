@@ -10,6 +10,8 @@ from ..torrentstatus import TorrentStatus
 from ..exception.connectionfailure import ConnectionFailure
 from ..exception.loginfailure import LoginFailure
 from ..exception.remotefailure import RemoteFailure
+from ..compatibility.inf_ import inf_
+from ..exception.invalidconfig import InvalidConfig
 
 # Default port of Deluge daemon
 DEFAULT_PORT = 58846
@@ -64,13 +66,28 @@ class Deluge(object):
         if address.startswith('['): # [IPv6] or [IPv6]:port
             host, _, rest = address[1:].partition(']')
             if rest.startswith(':') and len(rest) > 1:
-                port = int(rest[1:])
+                port = Deluge._port(rest[1:], address)
         elif address.count(':') == 1: # host:port
             host, port = address.split(':')
-            port = int(port)
+            port = Deluge._port(port, address)
         else: # host only, or a bare IPv6 address
             host = address
         return (host, port)
+
+    @staticmethod
+    def _port(text, address):
+        if not text.isdigit():
+            raise InvalidConfig("Deluge host must be 'address:port' of the Deluge daemon (e.g. 127.0.0.1:58846), "
+                "not %r. The daemon doesn't use URLs or the WebUI address." % address)
+        return int(text)
+
+    # Close the connection to the daemon
+    def close(self):
+        try:
+            if self._client is not None and self._client.connected:
+                self._client.disconnect()
+        except Exception:
+            pass
 
     # A caller to call deluge api; includes exception processing
     def _call(self, method, *args, **kwargs):
@@ -95,13 +112,15 @@ class Deluge(object):
         session_stats = self._call('core.get_session_status', [
             'payload_download_rate',
             'payload_upload_rate',
+            'total_payload_download', # Torrent data only (total_download also counts protocol overhead)
+            'total_payload_upload',
             'total_download',
             'total_upload',
         ])
         cs.download_speed = session_stats.get('payload_download_rate', 0)
-        cs.total_downloaded = session_stats.get('total_download', 0)
+        cs.total_downloaded = session_stats.get('total_payload_download', session_stats.get('total_download', 0))
         cs.upload_speed = session_stats.get('payload_upload_rate', 0)
-        cs.total_uploaded = session_stats.get('total_upload', 0)
+        cs.total_uploaded = session_stats.get('total_payload_upload', session_stats.get('total_upload', 0))
 
         return cs
 
@@ -111,7 +130,7 @@ class Deluge(object):
             1: 'daemon.info',        # For Deluge 1.x, use daemon.info
             2: 'daemon.get_version', # For Deluge 2.x, use daemon.get_version
         }
-        ver = self._call(funcs[self._client.deluge_version])
+        ver = self._call(funcs[2] if (self._client.deluge_version or 1) >= 2 else funcs[1])
         return ('Deluge %s' % ver)
 
     # Get API version
@@ -178,7 +197,9 @@ class Deluge(object):
         # Deluge has no 'stalled' state (StalledUpload/StalledDownload are qBittorrent only)
         torrent_obj.stalled = False
         torrent_obj.size = torrent['total_size']
-        torrent_obj.ratio = torrent['ratio']
+        # Deluge reports -1 when nothing has been downloaded yet (its 'infinite' ratio)
+        torrent_obj.ratio = torrent['ratio'] if torrent['ratio'] >= 0 else \
+            (inf_ if torrent['total_uploaded'] > 0 else 0.0)
         torrent_obj.uploaded = torrent['total_uploaded']
         torrent_obj.downloaded = torrent['all_time_download']
         torrent_obj.create_time = int(torrent['time_added'])
@@ -187,9 +208,10 @@ class Deluge(object):
         torrent_obj.downloading_time = max(torrent['active_time'] - torrent['finished_time'], 0)
         torrent_obj.upload_speed = torrent['upload_payload_rate']
         torrent_obj.download_speed = torrent['download_payload_rate']
-        torrent_obj.seeder = torrent['total_seeds']
+        # -1 = the tracker didn't report the swarm: use the connected peers, like qBittorrent does
+        torrent_obj.seeder = torrent['total_seeds'] if torrent['total_seeds'] >= 0 else torrent['num_seeds']
         torrent_obj.connected_seeder = torrent['num_seeds']
-        torrent_obj.leecher = torrent['total_peers']
+        torrent_obj.leecher = torrent['total_peers'] if torrent['total_peers'] >= 0 else torrent['num_peers']
         torrent_obj.connected_leecher = torrent['num_peers']
         torrent_obj.average_upload_speed = torrent['total_uploaded'] / torrent['active_time'] if torrent['active_time'] > 0 else 0
         if 'finished_time' in torrent:
@@ -203,9 +225,34 @@ class Deluge(object):
         # Where the torrent's files are (file for single-file torrents, root folder otherwise)
         save_path = torrent.get('download_location') or torrent.get('save_path')
         if save_path:
+            # The name is normally the top folder (or the file); it differs only if a custom name was set.
+            # Before deleting data, resolve_paths() reads the real file list.
             torrent_obj.content_path = os.path.join(save_path, torrent['name'])
+            torrent_obj.set_paths_resolver(lambda t: self._resolve_paths(t, torrent_hash, save_path))
 
         return torrent_obj
+
+    # Set the torrent's exact content_path (or, without a top folder, its file list) from the files
+    def _resolve_paths(self, torrent_obj, torrent_hash, save_path):
+        try:
+            status = self._call('core.get_torrent_status', torrent_hash, ['files'])
+            paths = [f['path'] for f in status.get('files', [])]
+        except Exception:
+            return
+        if len(paths) == 0:
+            return
+        files = [os.path.join(save_path, p) for p in paths]
+        torrent_obj.set_files_loader(lambda: files)
+        roots = set(p.replace('\\', '/').split('/', 1)[0] for p in paths)
+        if len(paths) == 1:
+            torrent_obj.content_path = files[0]
+            if '/' in paths[0].replace('\\', '/'): # One file inside a folder: check the folder for leftovers
+                torrent_obj.root_path = os.path.join(save_path, roots.pop())
+        elif len(roots) == 1 and all('/' in p.replace('\\', '/') for p in paths):
+            torrent_obj.content_path = os.path.join(save_path, roots.pop())
+        else: # Files without a common top folder
+            torrent_obj.content_path = None
+            torrent_obj.storage_path = save_path
 
     # Get free space
     def remote_free_space(self, path):

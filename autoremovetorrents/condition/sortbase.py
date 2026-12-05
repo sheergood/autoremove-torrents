@@ -19,6 +19,11 @@ SORT_ACTIONS = [
 class ConditionWithSort(Condition):
     def __init__(self, action):
         Condition.__init__(self)
+        # Set by the strategy before apply():
+        # going_away: torrents already being removed (by earlier strategies or conditions)
+        # freeing: those of them whose data is deleted, i.e. that free disk space
+        self.going_away = set()
+        self.freeing = set()
         self._action = str(action).strip().lower()
         # Without a valid order, the removed torrents would be arbitrary
         if self._action not in SORT_ACTIONS:

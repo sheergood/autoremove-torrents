@@ -3,6 +3,22 @@
 ChangeLog
 ==========
 
+Version 1.6.1 (sheergood fork)
+------------------------------
+
+*Release Date: Saturday, 5 December 2026*
+
+* ``remove`` expressions are validated when the configuration is read (a word where a number belongs could allocate
+  gigabytes of memory).
+* ``free_space``, ``remote_free_space``, ``seed_size`` and ``maximum_number`` take into account torrents that other
+  strategies and earlier conditions already remove; hard-linked torrents are not removed to free space.
+* Cross-seed protection for torrents without their own folder and Deluge torrents with a custom name; leftover check
+  uses the torrent's top folder.
+* ``excluded_trackers`` accepts site addresses; deletion errors are matched to the right torrent; Deluge -1 swarm counts
+  and ratio handled.
+* ``--view`` shows the removal plan; qBittorrent 5.3+ checks the ``remote_free_space`` path; lighter qBittorrent
+  status requests; logout/disconnect after each run; ``--debug`` no longer fetches every torrent's trackers.
+
 Version 1.6.0 (sheergood fork)
 ------------------------------
 

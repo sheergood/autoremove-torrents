@@ -11,7 +11,10 @@ class TorrentSizeCondition(ConditionWithSort):
     # keep each one that still fits under the limit, and remove the rest.
     # So torrents early in the action order are removed first, but a small one is kept if it fits.
     def apply(self, client_status, torrents):
+        # Torrents already being removed don't count towards the limit
         torrents = list(torrents)
+        self.remain.update(torrent for torrent in torrents if torrent in self.going_away)
+        torrents = [torrent for torrent in torrents if torrent not in self.going_away]
         ConditionWithSort.sort_torrents(self, torrents)
         torrents.reverse()
         size_sum = 0
