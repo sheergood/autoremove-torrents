@@ -169,6 +169,7 @@ class qBittorrent(object):
                 data={'hashes':'|'.join(torrent_hash_list), 'deleteFiles': 'true'})
 
     def __init__(self, host, api_key = None):
+        host = host.rstrip('/')
         # Logger
         self._logger = logger.Logger.register(__name__)
 
@@ -363,9 +364,11 @@ class qBittorrent(object):
             torrent_obj.downloading_time = max(active_time - seeding_time, 0)
             torrent_obj.upload_speed = torrent['upspeed']
             torrent_obj.download_speed = torrent['dlspeed']
-            torrent_obj.seeder = torrent['num_complete']
+            # qBittorrent already falls back to the peer list when the tracker doesn't report the swarm;
+            # guard against -1 anyway
+            torrent_obj.seeder = torrent['num_complete'] if torrent['num_complete'] >= 0 else torrent['num_seeds']
             torrent_obj.connected_seeder = torrent['num_seeds']
-            torrent_obj.leecher = torrent['num_incomplete']
+            torrent_obj.leecher = torrent['num_incomplete'] if torrent['num_incomplete'] >= 0 else torrent['num_leechs']
             torrent_obj.connected_leecher = torrent['num_leechs']
             torrent_obj.average_upload_speed = torrent['uploaded'] / active_time if active_time > 0 else 0
             torrent_obj.average_download_speed = torrent['downloaded'] / (active_time - seeding_time) \
@@ -399,10 +402,11 @@ class qBittorrent(object):
         # is the file but leftovers (e.g. extracted archives) sit in this folder
         if torrent.get('root_path') and torrent_obj.content_path:
             torrent_obj.root_path = torrent['root_path']
-        if torrent_obj.content_path is None and torrent.get('content_path') and \
-                self._request_handler.api_major_version() == 'v2':
+        if torrent_obj.content_path is None and torrent.get('content_path'):
             # No folder of its own: its files are loose in the save folder, next to other torrents' files
             torrent_obj.storage_path = torrent['content_path']
+        if torrent.get('content_path') and self._request_handler.api_major_version() == 'v2':
+            # The exact files, loaded only when needed (data checks, cross-seed checks)
             torrent_obj.set_files_loader(lambda: self._files(torrent_hash, torrent['content_path']))
 
         return torrent_obj
@@ -423,15 +427,27 @@ class qBittorrent(object):
                 return None
         return content_path
 
-    # Get the absolute paths of a torrent's files (None if they can't be listed)
-    def _files(self, torrent_hash, base):
+    # Get the absolute paths of a torrent's files (None if they can't be listed).
+    # File names are relative to the torrent's storage folder, which is worked out from content_path:
+    # the file itself (one file), the top folder (several files), or the storage folder (no top folder).
+    def _files(self, torrent_hash, content_path):
         try:
             request = self._request_handler.torrent_files(torrent_hash)
             if request.status_code != 200:
                 return None
-            return [os.path.join(base, f['name']) for f in request.json()]
+            names = [f['name'].replace('\\', '/') for f in request.json()]
         except Exception:
             return None
+        if len(names) == 0:
+            return None
+        raw = content_path.replace('\\', '/').rstrip('/')
+        if len(names) == 1:
+            base = raw[:-len(names[0])] if raw.endswith('/' + names[0]) else os.path.dirname(raw)
+        else:
+            roots = set(name.split('/', 1)[0] for name in names)
+            root = roots.pop() if len(roots) == 1 and all('/' in name for name in names) else None
+            base = os.path.dirname(raw) if root and raw.endswith('/' + root) else raw
+        return [os.path.join(base, name) for name in names]
 
     # Get the tracker URLs of a torrent (empty if the torrent no longer exists)
     def _trackers(self, torrent_hash):
@@ -450,12 +466,19 @@ class qBittorrent(object):
         if path and hasattr(self._request_handler, 'free_space_at_path') and self._webapi_version() >= (2, 15, 2):
             try:
                 request = self._request_handler.free_space_at_path(path)
-                if request.status_code == 200 and int(request.text.strip()) >= 0:
-                    return int(request.text.strip())
-                self._logger.warning("qBittorrent can't check the free space of %s (does the path exist for "
-                    "qBittorrent?); using its default save folder instead." % path)
-            except (requests.exceptions.RequestException, ValueError):
-                pass
+                if request.status_code == 200:
+                    free = int(request.text.strip())
+                    if free >= 0:
+                        return free
+                    # The path (or its drive) isn't available: another disk's free space would be wrong
+                    self._logger.warning("qBittorrent can't check the free space of %s (is the drive "
+                        "mounted?)." % path)
+                    return None
+                # Endpoint not available: fall back to the default save folder below
+            except requests.exceptions.RequestException as exc:
+                raise ConnectionFailure('Getting free space: %s' % exc)
+            except ValueError:
+                return None
         else:
             self._logger.info('Free space: this qBittorrent version reports only its default save folder; '
                 'the path %s is not checked (qBittorrent 5.3+ checks it).' % path)
@@ -523,12 +546,10 @@ class qBittorrent(object):
             messages = self._request_handler.log_warnings(context['last_log_id'])
             if messages.status_code != 200:
                 return {}
-            # Messages are translated and quote the name differently ('x', "x", «x», „x“, 「x」...),
-            # so look for the name between quote marks: the name alone would also match
-            # other torrents (Ubuntu in "Ubuntu-24.04")
-            quotes = '"\'\u00ab\u00bb\u201e\u201c\u201d\u2018\u2019\u201a\u300c\u300d\u300e\u300f\uff08\uff09()\\[\\]'
-            patterns = dict((name, re.compile('[' + quotes + r']\s*' + re.escape(name) + r'\s*[' + quotes + ']'))
-                for name in torrent_names)
+            # Messages are translated and quote the name differently: "x" 'x' «x» „x“ 「x」 or Torrent(x)
+            # (Japanese). Match the whole quoted name: the name alone would also match other torrents
+            # (Ubuntu in "Ubuntu-24.04", 1080p in "[Show] Episode [1080p]")
+            patterns = dict((name, qBittorrent._quoted_name_pattern(name)) for name in torrent_names)
             for message in messages.json():
                 text = message.get('message', '')
                 for name, pattern in patterns.items():
@@ -537,6 +558,17 @@ class qBittorrent(object):
         except (requests.exceptions.RequestException, ValueError, KeyError):
             pass
         return errors
+
+    # Quote pairs used around torrent names in qBittorrent's log messages (all translations)
+    QUOTE_PAIRS = [('"', '"'), ("'", "'"), ('\u00ab', '\u00bb'), ('\u201e', '\u201c'), ('\u201c', '\u201d'),
+        ('\u2018', '\u2019'), ('\u300c', '\u300d'), ('\u300e', '\u300f'), ('\u300a', '\u300b')]
+
+    @staticmethod
+    def _quoted_name_pattern(name):
+        name = re.escape(name)
+        # The opening quote starts the value (start, space or colon before it)
+        quoted = '|'.join(re.escape(o) + r'\s*' + name + r'\s*' + re.escape(c) for o, c in qBittorrent.QUOTE_PAIRS)
+        return re.compile(r'(?:^|(?<=[\s:\uff1a]))(?:' + quoted + r')|Torrent\(' + name + r'\)')
 
     # Batch Remove Torrents
     # Return values: (success_hash_list, failed_list -> {hash: reason, ...})

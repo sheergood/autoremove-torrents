@@ -435,8 +435,9 @@ with an error. Otherwise the removed torrents would be arbitrary.
    * - ``remote_free_space``
      - ``min`` (GiB), ``path``, ``action``
      - the free space reported **by the client** is at least ``min``. Deluge and qBittorrent 5.3+ check
-       ``path`` (a missing path counts as its nearest existing parent folder on qBittorrent); older
-       qBittorrent reports its default save folder.
+       ``path`` (a missing path counts as its nearest existing parent folder on qBittorrent; if qBittorrent
+       can't check it, e.g. an unmounted drive, the rule is skipped); older qBittorrent reports its default
+       save folder.
    * - ``seed_size``
      - ``limit`` (GiB), ``action``
      - the total size of the selected torrents is below ``limit``. It keeps as many torrents as fit: it goes
@@ -496,10 +497,12 @@ Getting free-space rules right:
   than the disk can ever have free, every matching torrent is removed on every run.
 * Space that other strategies (or earlier conditions of the same strategy) already free by deleting torrents
   with their data is counted first, so the rule only removes what is still missing.
-* Files that are hard-linked elsewhere (e.g. a Sonarr/Radarr library) free nothing, so a torrent whose files
-  are all hard-linked is never removed *to free space* (only measurable when autoremove-torrents runs on the
-  same machine as the client). Space isn't freed either when the client moves files to the trash (see
-  `Files stay on disk after removal`_).
+* When autoremove-torrents runs on the same machine as the client, the space a torrent frees is measured on its
+  own files: the space they really use on disk, without files that are hard-linked elsewhere (e.g. a
+  Sonarr/Radarr library), files that are missing, files on another disk than ``free_space``'s ``path``, and
+  torrents that share their files with another torrent (cross-seeding). A torrent that would free nothing is
+  never removed *to free space*. Otherwise the torrent's size is used. Space isn't freed either when the client
+  moves files to the trash (see `Files stay on disk after removal`_).
 
 If the client can't report the free space (for example Deluge with a path that doesn't exist on the
 server), the condition is skipped with a warning and **nothing is removed**.
@@ -993,8 +996,9 @@ autoremove-torrents checks this and logs the reason. Possible causes, all reprod
      - qBittorrent runs as a user that may not delete those files, for example files created or changed by
        another user or service.
      - Make the download folder and its files owned by (or writable for) the user running the client.
-   * - ``... are still on disk (the client only deletes the files that belong to the torrent ...)``
-       (qBittorrent 4.x also logs ``Directory not empty``)
+   * - ``... other file(s) were left in the folder of the removed torrent ...``
+       (qBittorrent 4.x also logs ``Directory not empty``; it's reported as a warning when the torrent's own
+       files are gone)
      - The folder contains extra files that aren't part of the torrent, typically archives extracted by
        unpackerr or Sonarr/Radarr, or added subtitles. Clients never delete files they didn't download.
      - Extract to a different folder, or clean those files up separately.
@@ -1063,6 +1067,16 @@ Compared with the original project's 1.5.5:
 * **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
 * **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
   ``free_space`` path on a different disk than the torrents.
+* **Third audit (1.6.2):**
+
+  - Deluge cross-seed protection also reads the real files of the torrents that are *kept* (a kept torrent
+    with a custom name lost its files in 1.6.1).
+  - Removals are checked against the torrent's own files: extra files left in its folder are reported
+    separately, and qBittorrent 4.x's "Directory not empty" is a warning when the own files are gone.
+  - Freed space is measured on the torrent's own files (hard links, missing files, other disks, cross-seeds).
+  - ``remote_free_space`` is skipped when qBittorrent can't check ``path`` instead of using another disk.
+  - Deletion errors are matched with whole quote pairs, as used by every qBittorrent translation.
+
 * **Second audit (1.6.1):**
 
   - ``remove`` expressions are checked when the configuration is read; a word where a number belongs

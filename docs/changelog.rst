@@ -3,6 +3,20 @@
 ChangeLog
 ==========
 
+Version 1.6.2 (sheergood fork)
+------------------------------
+
+*Release Date: Saturday, 5 December 2026*
+
+* Deluge cross-seed protection reads the real files of kept torrents too (a kept torrent with a custom name could lose
+  its files).
+* Data removal is verified on the torrent's own files; extra files in its folder are reported separately; qBittorrent
+  4.x "Directory not empty" is a warning when the torrent's files are gone.
+* Freed space is measured on the torrent's own files (allocated size, without hard links, missing files, other disks
+  and cross-seeds).
+* ``remote_free_space`` is skipped when qBittorrent cannot check the path, instead of using the default save folder.
+* qBittorrent log messages are matched with whole quote pairs (as in all translations).
+
 Version 1.6.1 (sheergood fork)
 ------------------------------
 

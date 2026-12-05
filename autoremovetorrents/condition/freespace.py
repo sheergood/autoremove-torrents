@@ -16,7 +16,11 @@ class FreeSpaceCondition(FreeSpaceConditionBase):
         free_space = disk_usage_(self._path)['free']
         self._logger.info('Free space of %s on this machine: %s' % (self._path, convert_bytes(free_space)))
         self._check_same_disk(torrents)
-        FreeSpaceConditionBase.apply(self, free_space, torrents)
+        try:
+            device = os.stat(self._path).st_dev
+        except (OSError, TypeError, ValueError):
+            device = None
+        FreeSpaceConditionBase.apply(self, free_space, torrents, device)
 
     # Warn if the torrents are stored on a different disk/partition than `path`
     # (e.g. path: / while the torrents are on a separate /home partition)

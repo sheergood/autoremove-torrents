@@ -147,8 +147,30 @@ class Task(object):
                 last_time = time.time()
         self._logger.info('Found %d torrent(s) in the client.' % len(self._torrents))
 
+    # Mark torrents whose files are the same as, inside or around another torrent's (cross-seeding),
+    # from their content paths: removing such a torrent frees no space by itself
+    def _mark_shared_files(self):
+        by_path = {}
+        for torrent in self._torrents:
+            path = getattr(torrent, 'content_path', None)
+            if path:
+                by_path.setdefault(os.path.normpath(path), []).append(torrent)
+        for path, owners in by_path.items():
+            shared = len(owners) > 1
+            parent = os.path.dirname(path)
+            while parent and parent != os.path.dirname(parent):
+                if parent in by_path: # Inside another torrent's folder
+                    shared = True
+                    for other in by_path[parent]:
+                        other.shares_files = True
+                parent = os.path.dirname(parent)
+            if shared:
+                for torrent in owners:
+                    torrent.shares_files = True
+
     # Apply strategies
     def _apply_strategies(self):
+        self._mark_shared_files()
         for strategy in self._strategies:
             delete_data = self._delete_data if strategy.delete_data is None else strategy.delete_data
             # Tell the strategy what earlier strategies already remove, so space/count limits
@@ -191,7 +213,15 @@ class Task(object):
     def _plan_removal(self):
         # Group the torrents by whether their data must be deleted too
         groups = {False: {}, True: {}}
-        kept = [t for t in self._torrents if t not in self._remove]
+        removing = set(t.hash for t in self._remove)
+        kept = [t for t in self._torrents if t.hash not in removing]
+        # Exact paths of the torrents involved (Deluge: one request for all of them)
+        with_data = [t for t in self._remove if self._delete_data_of.get(t.hash, self._delete_data)]
+        if len(with_data) > 0 and hasattr(self._client, 'resolve_paths_batch'):
+            try:
+                self._client.resolve_paths_batch(with_data + kept)
+            except Exception as exc:
+                self._logger.debug('Cannot resolve torrent paths: %s', exc)
         for torrent in self._remove:
             delete_data = self._delete_data_of.get(torrent.hash, self._delete_data)
             if delete_data:
@@ -222,19 +252,22 @@ class Task(object):
                 self._logger.debug('Cannot prepare the data removal check: %s' % exc)
             for hash_, torrent in torrents.items():
                 paths = [p for p in Task._data_paths(torrent) if os.path.exists(p)]
-                if len(paths) > 0:
-                    local_paths[hash_] = paths
-                    links, size = 0, 0
-                    for path in paths:
-                        n, b = hardlinked_files(path)
-                        links, size = links + n, size + b
-                    if links > 0:
-                        self._logger.warning('%d file(s) (%s) of the torrent %s have other hard links, e.g. in a '
-                            'Sonarr/Radarr library. Removing the torrent will not free that space until those '
-                            'copies are deleted too.' % (links, convert_bytes(size), torrent.name))
-                else:
+                if len(paths) == 0:
                     self._logger.debug("Can't see the files of %s from this machine; skipping the local file check.",
                         torrent.name)
+                    continue
+                # The torrent's own files (None if the client can't list them): only these are deleted
+                own = Task._files_of(torrent)
+                own = [f for f in own if os.path.lexists(f)] if own else None
+                local_paths[hash_] = {'paths': paths, 'own': own}
+                links, size = 0, 0
+                for path in (own if own is not None else paths):
+                    n, b = hardlinked_files(path)
+                    links, size = links + n, size + b
+                if links > 0:
+                    self._logger.warning('%d file(s) (%s) of the torrent %s have other hard links, e.g. in a '
+                        'Sonarr/Radarr library. Removing the torrent will not free that space until those '
+                        'copies are deleted too.' % (links, convert_bytes(size), torrent.name))
 
         # Run deletion
         success, failed = self._client.remove_torrents(list(torrents), delete_data)
@@ -260,12 +293,19 @@ class Task(object):
     # Make sure the files of removed torrents are really gone.
     # Clients delete files in the background, so wait a little.
     def _check_data_removed(self, torrents, local_paths, context):
+        def own_left(record): # The torrent's own files that still exist
+            return [f for f in record['own'] if os.path.lexists(f)]
+
+        def still_there(record):
+            if record['own'] is not None: # Wait for the torrent's own files, not its folder
+                return len(own_left(record)) > 0
+            return any(os.path.exists(p) for p in record['paths'])
+
         deadline = time.time() + DATA_REMOVAL_WAIT
-        pending = dict(local_paths)
+        pending = dict((h, r) for h, r in local_paths.items() if still_there(r))
         while len(pending) > 0 and time.time() < deadline:
             time.sleep(1)
-            pending = dict((h, [p for p in paths if os.path.exists(p)]) for h, paths in pending.items())
-            pending = dict((h, paths) for h, paths in pending.items() if len(paths) > 0)
+            pending = dict((h, r) for h, r in pending.items() if still_there(r))
         if len(local_paths) == 0 and context is not None:
             time.sleep(3) # Nothing visible locally: give the client time to log failures
 
@@ -278,7 +318,8 @@ class Task(object):
             self._logger.debug('Cannot read data removal errors from the client: %s' % exc)
         # If this machine can see that all of the torrent's own files are gone, the client only failed to
         # remove its folder because of other files in it (e.g. qBittorrent 4.x: "Directory not empty")
-        own_files_gone = set(torrents[h].name for h in local_paths if h not in pending)
+        own_files_gone = set(torrents[h].name for h, r in local_paths.items()
+            if r['own'] is not None and h not in pending)
         for name, message in errors.items():
             if name in own_files_gone:
                 self._logger.warning('The files of %s were deleted, but the client reported: %s '
@@ -288,26 +329,47 @@ class Task(object):
                 self._logger.error('The client failed to delete the files of %s: %s' % (name, message))
 
         # Files that are still on disk
-        for hash_, paths in pending.items():
+        for hash_, record in local_paths.items():
+            name = torrents[hash_].name
+            if record['own'] is not None:
+                left = own_left(record)
+                if len(left) > 0:
+                    hint = 'see the error above' if name in errors else \
+                        "check the client's log, the file permissions and its trash setting"
+                    self._logger.warning('%d of the files of the removed torrent %s are still on disk (%s): %s%s' % (
+                        len(left), name, hint, ', '.join(left[:5]), ', ...' if len(left) > 5 else ''))
+                # Other files in the torrent's folder (not part of the torrent)
+                own = set(os.path.normpath(f) for f in record['own'])
+                extra = []
+                for path in record['paths']:
+                    if os.path.isdir(path):
+                        some, _ = remaining_files(path, limit = 10000)
+                        extra.extend(f for f in some if os.path.normpath(f) not in own)
+                if len(extra) > 0:
+                    self._logger.warning('%d other file(s) were left in the folder of the removed torrent %s (the client '
+                        'only deletes the files that belong to the torrent, not e.g. extracted archives or subtitles): '
+                        '%s%s' % (len(extra), name, ', '.join(extra[:5]), ', ...' if len(extra) > 5 else ''))
+                continue
+            if hash_ not in pending:
+                continue
             files, total = [], 0
-            for path in paths:
+            for path in record['paths']:
                 some, count = remaining_files(path)
                 files.extend(some)
                 total += count
             files = files[:5]
             if total == 0: # Only empty folders left
                 continue
-            if torrents[hash_].name in errors:
+            if name in errors:
                 hint = 'see the error above'
-            elif any(os.path.isdir(path) for path in paths):
+            elif any(os.path.isdir(path) for path in record['paths']):
                 hint = ('the client only deletes the files that belong to the torrent; other files in the folder, '
                     'e.g. extracted archives or subtitles, are kept')
             else:
                 hint = "check the client's log and the file permissions"
             self._logger.warning('%d file(s) of the removed torrent %s are still on disk (%s): %s%s' % (
-                total, torrents[hash_].name, hint, ', '.join(files), ', ...' if total > len(files) else ''))
+                total, name, hint, ', '.join(files), ', ...' if total > len(files) else ''))
 
-    # Execute
     # The paths to check for leftovers after deleting a torrent's data: its top folder (or its file),
     # or, for a torrent without a folder of its own, its files
     @staticmethod
