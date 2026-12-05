@@ -10,10 +10,11 @@ class FreeSpaceConditionBase(ConditionWithSort):
         ConditionWithSort.__init__(self, settings['action'])
         self._min = settings['min'] * (1 << 30) # Convert B to GiB
 
-    def apply(self, free_space, torrents):
+    # device: the disk whose free space is measured (None = unknown, count every disk)
+    def apply(self, free_space, torrents, device = None):
         # Torrents already being removed with their data will free their space anyway:
         # count that space once, and don't pick them again
-        pending = sum(freed_bytes(torrent) for torrent in self.freeing)
+        pending = sum(freed_bytes(torrent, device) for torrent in self.freeing)
         if pending > 0:
             logger.Logger.register(__name__).info('%s will be freed by torrents already being removed.' % convert_bytes(pending))
             free_space += pending
@@ -22,8 +23,8 @@ class FreeSpaceConditionBase(ConditionWithSort):
         torrents = [torrent for torrent in torrents if torrent not in self.freeing]
         ConditionWithSort.sort_torrents(self, torrents)
         for torrent in torrents:
-            freed = freed_bytes(torrent)
-            # Removing a torrent whose files are all hard-linked elsewhere frees nothing: keep it
+            freed = freed_bytes(torrent, device)
+            # Removing a torrent that frees nothing on this disk (hard links, cross-seed, other disk): keep it
             if free_space < self._min and freed > 0:
                 free_space += freed
                 self.remove.add(torrent)

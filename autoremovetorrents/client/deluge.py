@@ -228,6 +228,7 @@ class Deluge(object):
             # The name is normally the top folder (or the file); it differs only if a custom name was set.
             # Before deleting data, resolve_paths() reads the real file list.
             torrent_obj.content_path = os.path.join(save_path, torrent['name'])
+            torrent_obj.save_path = save_path
             torrent_obj.set_paths_resolver(lambda t: self._resolve_paths(t, torrent_hash, save_path))
 
         return torrent_obj
@@ -236,19 +237,39 @@ class Deluge(object):
     def _resolve_paths(self, torrent_obj, torrent_hash, save_path):
         try:
             status = self._call('core.get_torrent_status', torrent_hash, ['files'])
-            paths = [f['path'] for f in status.get('files', [])]
         except Exception:
             return
+        Deluge._apply_files(torrent_obj, save_path, [f['path'] for f in status.get('files', [])])
+
+    # Resolve many torrents with one request (used for the torrents that are kept, to compare
+    # them with the ones whose data is deleted)
+    def resolve_paths_batch(self, torrents):
+        todo = [t for t in torrents if '_paths_resolver' in t.__dict__ and getattr(t, 'save_path', None)]
+        if len(todo) == 0:
+            return
+        try:
+            status = self._call('core.get_torrents_status', {'id': [t.hash for t in todo]}, ['files'])
+        except Exception:
+            return
+        for torrent_obj in todo:
+            files = status.get(torrent_obj.hash, {}).get('files')
+            if files is not None:
+                Deluge._apply_files(torrent_obj, torrent_obj.save_path, [f['path'] for f in files])
+                torrent_obj.__dict__.pop('_paths_resolver', None)
+
+    @staticmethod
+    def _apply_files(torrent_obj, save_path, paths):
         if len(paths) == 0:
             return
+        paths = [p.replace('\\', '/') for p in paths]
         files = [os.path.join(save_path, p) for p in paths]
         torrent_obj.set_files_loader(lambda: files)
-        roots = set(p.replace('\\', '/').split('/', 1)[0] for p in paths)
+        roots = set(p.split('/', 1)[0] for p in paths)
         if len(paths) == 1:
             torrent_obj.content_path = files[0]
-            if '/' in paths[0].replace('\\', '/'): # One file inside a folder: check the folder for leftovers
+            if '/' in paths[0]: # One file inside a folder: check the folder for leftovers
                 torrent_obj.root_path = os.path.join(save_path, roots.pop())
-        elif len(roots) == 1 and all('/' in p.replace('\\', '/') for p in paths):
+        elif len(roots) == 1 and all('/' in p for p in paths):
             torrent_obj.content_path = os.path.join(save_path, roots.pop())
         else: # Files without a common top folder
             torrent_obj.content_path = None

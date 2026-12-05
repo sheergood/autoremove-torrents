@@ -32,19 +32,49 @@ def remaining_files(path, limit = 5, max_count = 10000):
             break
     return files, total
 
-# Bytes that removing the torrent (with its data) actually frees on disk: its size minus files that
-# have other hard links (e.g. a Sonarr/Radarr library copy). Only measurable when the files are visible here.
-def freed_bytes(torrent):
-    cached = torrent.__dict__.get('_freed_bytes')
-    if cached is not None:
-        return cached
+# Bytes that removing the torrent (with its data) actually frees on the disk `device` (any disk if None).
+# Measured on the torrent's own files when they are visible here: space really used on disk, not counting
+# files with other hard links (e.g. a Sonarr/Radarr library copy), missing files or files on other disks.
+# A torrent that shares its files with another torrent (cross-seeding) frees nothing.
+# When the files aren't visible from this machine, the torrent's size is used.
+def freed_bytes(torrent, device = None):
+    cache = torrent.__dict__.setdefault('_freed_cache', {})
+    if device in cache:
+        return cache[device]
+    cache[device] = _freed_bytes(torrent, device)
+    return cache[device]
+
+def _freed_bytes(torrent, device):
     size = getattr(torrent, 'size', 0) or 0
-    path = getattr(torrent, 'content_path', None)
-    if path and os.path.exists(path):
-        _, linked = hardlinked_files(path)
-        size = max(size - linked, 0)
-    torrent.__dict__['_freed_bytes'] = size
-    return size
+    if getattr(torrent, 'shares_files', False):
+        return 0
+    places = [getattr(torrent, k, None) for k in ('root_path', 'content_path', 'storage_path')]
+    if not any(p and os.path.exists(p) for p in places):
+        return size
+    try:
+        torrent.resolve_paths() # Exact files where the client needs a request for them
+    except Exception:
+        pass
+    try:
+        files = torrent.files
+    except Exception:
+        files = None
+    if not files:
+        content = getattr(torrent, 'content_path', None)
+        if content and os.path.isfile(content):
+            files = [content]
+        else:
+            return size # Can't tell which files are the torrent's
+    freed = 0
+    for path in files:
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue # Missing: nothing to free
+        if st.st_nlink > 1 or (device is not None and st.st_dev != device):
+            continue
+        freed += st.st_blocks * 512 if hasattr(st, 'st_blocks') else st.st_size
+    return freed
 
 def _walk_files(path):
     if os.path.isfile(path) or os.path.islink(path):
