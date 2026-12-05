@@ -59,6 +59,10 @@ class qBittorrent(object):
         def server_state(self):
             return self._session.get(self._host+'/sync/maindata')
 
+        # Transfer info (speeds, totals): qBittorrent 3.x only has it in sync/maindata
+        def transfer_info(self, checked):
+            return checked(self.server_state()).json()['server_state']
+
         # Get torrent list
         def torrent_list(self):
             return self._session.get(self._host+'/query/torrents')
@@ -123,6 +127,26 @@ class qBittorrent(object):
         def torrent_trackers(self, torrent_hash):
             return self._session.get(self._host+'/api/v2/torrents/trackers', params={'hash':torrent_hash})
 
+        # Transfer info (speeds, totals) without listing every torrent like sync/maindata does
+        def transfer_info(self, checked):
+            return checked(self._session.get(self._host+'/api/v2/transfer/info')).json()
+
+        # Free space at a path, as seen by qBittorrent (WebAPI 2.15.2+, qBittorrent 5.3+); -1 on error
+        def free_space_at_path(self, path):
+            return self._session.get(self._host+'/api/v2/app/getFreeSpaceAtPath', params={'path': path})
+
+        # Torrent list filtered by hashes
+        def torrent_list_of(self, torrent_hash_list):
+            return self._session.get(self._host+'/api/v2/torrents/info', params={'hashes': '|'.join(torrent_hash_list)})
+
+        # Logout
+        def logout(self):
+            return self._session.post(self._host+'/api/v2/auth/logout')
+
+        # Get the files of a torrent
+        def torrent_files(self, torrent_hash):
+            return self._session.get(self._host+'/api/v2/torrents/files', params={'hash': torrent_hash})
+
         # Get preferences
         def preferences(self):
             return self._session.get(self._host+'/api/v2/app/preferences')
@@ -184,10 +208,37 @@ class qBittorrent(object):
             raise RemoteFailure('%s: the server returned HTTP %d.' % (what, request.status_code))
         return request
 
+    # WebAPI version as a tuple, e.g. (2, 16, 2); (0,) if unknown
+    def _webapi_version(self):
+        if getattr(self, '_webapi_version_cache', None) is None:
+            try:
+                text = self._request_handler.api_version().text.strip()
+                self._webapi_version_cache = tuple(int(x) for x in text.split('.'))
+            except Exception:
+                self._webapi_version_cache = (0,)
+        return self._webapi_version_cache
+
+    # End the WebUI session (each run would otherwise leave one open until it times out)
+    def close(self):
+        if self._api_key or not getattr(self, '_logged_in', False):
+            return
+        try:
+            if hasattr(self._request_handler, 'logout'):
+                self._request_handler.logout()
+        except Exception:
+            pass
+
     # Login to qBittorrent
     def login(self, username, password):
         # API keys don't use a login session (auth/* endpoints reject them)
         if self._api_key:
+            try:
+                request = self._request_handler.client_version()
+            except requests.exceptions.RequestException as exc:
+                raise ConnectionFailure(str(exc))
+            if request.status_code in (401, 403):
+                raise LoginFailure('qBittorrent rejected the API key (HTTP %d): the key is wrong, no API key is set '
+                    'in qBittorrent, or this qBittorrent is older than 5.2.' % request.status_code)
             return
 
         try:
@@ -200,6 +251,7 @@ class qBittorrent(object):
         if request.status_code in (200, 204):
             if request.text.strip() == 'Fails.':
                 raise LoginFailure('Wrong username or password.')
+            self._logged_in = True
         elif request.status_code == 401:
             raise LoginFailure('Wrong username or password (HTTP 401). If the credentials are right, '
                 'check the WebUI "Host header validation" and CSRF settings, or your reverse proxy.')
@@ -224,8 +276,12 @@ class qBittorrent(object):
 
     # Get client status
     def client_status(self):
-        status = self._json(self._request(self._request_handler.server_state, 'Getting server state'),
-            'Getting server state')['server_state']
+        try:
+            status = self._request_handler.transfer_info(lambda r: qBittorrent._checked(r, 'Getting transfer info'))
+        except requests.exceptions.RequestException as exc:
+            raise ConnectionFailure('Getting transfer info: %s' % exc)
+        except ValueError:
+            raise RemoteFailure('Getting transfer info: the server did not return JSON (is host the qBittorrent WebUI?).')
 
         cs = ClientStatus()
         # Remote free space checker
@@ -339,6 +395,15 @@ class qBittorrent(object):
                 if torrent['last_activity'] > 0 else None
         torrent_obj.progress = torrent['progress']
         torrent_obj.content_path = qBittorrent._content_path(torrent)
+        # The torrent's top folder (qBittorrent 4.4+): for a single file inside a folder, content_path
+        # is the file but leftovers (e.g. extracted archives) sit in this folder
+        if torrent.get('root_path') and torrent_obj.content_path:
+            torrent_obj.root_path = torrent['root_path']
+        if torrent_obj.content_path is None and torrent.get('content_path') and \
+                self._request_handler.api_major_version() == 'v2':
+            # No folder of its own: its files are loose in the save folder, next to other torrents' files
+            torrent_obj.storage_path = torrent['content_path']
+            torrent_obj.set_files_loader(lambda: self._files(torrent_hash, torrent['content_path']))
 
         return torrent_obj
 
@@ -358,6 +423,16 @@ class qBittorrent(object):
                 return None
         return content_path
 
+    # Get the absolute paths of a torrent's files (None if they can't be listed)
+    def _files(self, torrent_hash, base):
+        try:
+            request = self._request_handler.torrent_files(torrent_hash)
+            if request.status_code != 200:
+                return None
+            return [os.path.join(base, f['name']) for f in request.json()]
+        except Exception:
+            return None
+
     # Get the tracker URLs of a torrent (empty if the torrent no longer exists)
     def _trackers(self, torrent_hash):
         try:
@@ -371,9 +446,19 @@ class qBittorrent(object):
 
     # Get free space
     def remote_free_space(self, path):
-        # Actually the path is ignored
-        self._logger.info('Get Free Space: The path is ignored ' +
-            'since qBittorrent only reports the free space of its default save path.')
+        # qBittorrent 5.3+ (WebAPI 2.15.2+) can check any path
+        if path and hasattr(self._request_handler, 'free_space_at_path') and self._webapi_version() >= (2, 15, 2):
+            try:
+                request = self._request_handler.free_space_at_path(path)
+                if request.status_code == 200 and int(request.text.strip()) >= 0:
+                    return int(request.text.strip())
+                self._logger.warning("qBittorrent can't check the free space of %s (does the path exist for "
+                    "qBittorrent?); using its default save folder instead." % path)
+            except (requests.exceptions.RequestException, ValueError):
+                pass
+        else:
+            self._logger.info('Free space: this qBittorrent version reports only its default save folder; '
+                'the path %s is not checked (qBittorrent 5.3+ checks it).' % path)
         status = self._json(self._request(self._request_handler.server_state, 'Getting server state'),
             'Getting server state')['server_state']
 
@@ -438,9 +523,12 @@ class qBittorrent(object):
             messages = self._request_handler.log_warnings(context['last_log_id'])
             if messages.status_code != 200:
                 return {}
-            # Messages are translated and quote the name differently ('x', "x", «x», „x“...),
-            # so look for the name itself, not surrounded by other letters or digits
-            patterns = dict((name, re.compile(r'(?<![\w])' + re.escape(name) + r'(?![\w])')) for name in torrent_names)
+            # Messages are translated and quote the name differently ('x', "x", «x», „x“, 「x」...),
+            # so look for the name between quote marks: the name alone would also match
+            # other torrents (Ubuntu in "Ubuntu-24.04")
+            quotes = '"\'\u00ab\u00bb\u201e\u201c\u201d\u2018\u2019\u201a\u300c\u300d\u300e\u300f\uff08\uff09()\\[\\]'
+            patterns = dict((name, re.compile('[' + quotes + r']\s*' + re.escape(name) + r'\s*[' + quotes + ']'))
+                for name in torrent_names)
             for message in messages.json():
                 text = message.get('message', '')
                 for name, pattern in patterns.items():
@@ -480,7 +568,7 @@ class qBittorrent(object):
         if self._request_handler.api_major_version() != 'v2':
             return None
         try:
-            request = self._request_handler.torrent_list()
+            request = self._request_handler.torrent_list_of(torrent_hash_list)
             if request.status_code != 200:
                 return None
             wanted = set(torrent_hash_list)

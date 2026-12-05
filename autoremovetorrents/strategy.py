@@ -30,7 +30,7 @@ from .filter.status import StatusFilter
 from .filter.tracker import TrackerFilter
 from .util.parsebool import parse_bool
 from .exception.invalidconfig import InvalidConfig
-from .condition.sortbase import SORT_ACTIONS
+from .condition.sortbase import SORT_ACTIONS, ConditionWithSort
 
 # Removing conditions (key in the configuration file -> condition class)
 CONDITIONS = {
@@ -139,6 +139,8 @@ class Strategy(object):
                 conditions += 1
                 if not isinstance(value, str) or value.strip() == '':
                     raise InvalidConfig("'remove' %s must be an expression such as 'ratio > 1', got %r." % (where, value))
+                # Parse it now: syntax errors, unknown conditions and words where a number belongs
+                ConditionParser(value)
             elif key == 'nothing':
                 pass
             elif key == 'last_activity' and isinstance(value, str) and value.strip().lower() in ('never', 'none'):
@@ -220,7 +222,7 @@ class Strategy(object):
             ))
             self._logger.debug('INPUT: %d torrent(s) before applying the filter.' % len(self.remain_list))
             for torrent in self.remain_list:
-                self._logger.debug(torrent)
+                self._logger.debug(torrent.describe(load_trackers = False))
 
             # Apply each filter
             self.remain_list = filter_obj[i](
@@ -232,10 +234,10 @@ class Strategy(object):
             # Print debug log again
             self._logger.debug('OUTPUT: %d torrent(s) after applying the filter.' % len(self.remain_list))
             for torrent in self.remain_list:
-                self._logger.debug(torrent)
+                self._logger.debug(torrent.describe(load_trackers = False))
 
     # Apply Conditions
-    def _apply_conditions(self, client_status):
+    def _apply_conditions(self, client_status, going_away, freeing, deletes_data):
         conditions = CONDITIONS
         for conf in self._conf:
             if conf in conditions:
@@ -243,11 +245,15 @@ class Strategy(object):
                 self._logger.debug('Applying condition %s...' % conditions[conf].__name__)
                 self._logger.debug('INPUT: %d torrent(s) to be reserved before applying the condition.' % len(self.remain_list))
                 for torrent in self.remain_list:
-                    self._logger.debug(torrent)
+                    self._logger.debug(torrent.describe(load_trackers = False))
 
                 # Applying condition processor
                 try:
                     cond = conditions[conf](self._conf[conf])
+                    if isinstance(cond, ConditionWithSort):
+                        # Torrents removed by earlier strategies or earlier conditions of this strategy
+                        cond.going_away = set(going_away) | self.remove_list
+                        cond.freeing = set(freeing) | (self.remove_list if deletes_data else set())
                     cond.apply(client_status, self.remain_list)
                 except AttributeError as e:
                     raise UnsupportedProperty(
@@ -262,19 +268,21 @@ class Strategy(object):
                 # Print updated list to debug log
                 self._logger.debug('OUTPUT: %d torrent(s) to be reserved after applying the condition.' % len(self.remain_list))
                 for torrent in self.remain_list:
-                    self._logger.debug(torrent)
+                    self._logger.debug(torrent.describe(load_trackers = False))
                 self._logger.debug('OUTPUT: %d torrent(s) to be removed after applying the condition.' % len(self.remove_list))
                 for torrent in self.remove_list:
-                    self._logger.debug(torrent)
+                    self._logger.debug(torrent.describe(load_trackers = False))
 
     # Execute this strategy
-    def execute(self, client_status, torrents):
+    # going_away / freeing: torrents already being removed by earlier strategies (all / with data);
+    # deletes_data: whether this strategy's removals delete data
+    def execute(self, client_status, torrents, going_away = (), freeing = (), deletes_data = True):
         self._logger.info('Running strategy %s...' % self._name)
         self.remain_list = torrents
         # Apply Filters
         self._apply_filters()
         # Apply Conditions
-        self._apply_conditions(client_status)
+        self._apply_conditions(client_status, going_away, freeing, deletes_data)
         # Print remove list
         self._logger.info("Total: %d torrent(s). %d torrent(s) can be removed." %
             (len(self.remain_list)+len(self.remove_list), len(self.remove_list)))

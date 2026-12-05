@@ -102,6 +102,10 @@ class ConditionParser(object):
         '''
         result = set()
         if t[1] in self._condition_map:
+            # Only last_activity accepts a word (never / none); everything else needs a number.
+            # A word would otherwise reach the condition, e.g. 'size > big' -> 'big' * 1 GiB of memory.
+            if isinstance(t[3], str) and not (t[1] == 'last_activity' and t[3] in ('never', 'none')):
+                raise ConditionSyntaxError("Syntax Error: '%s' needs a number, not '%s'." % (t[1], t[3]))
             obj = self._condition_map[t[1]](t[3], self.op[t[2]])
             obj.apply(self._client_status, self._torrent_list)
             result = obj.remove
@@ -125,6 +129,14 @@ class ConditionParser(object):
         self._expression = expression
         # Logger
         self._logger = logger.Logger.register(__name__)
+        # Results (per instance)
+        self.remove = set()
+        self.remain = set()
+        # Check the whole expression now (with no torrents), so a mistake stops the task
+        # before anything is removed, even when no torrent would reach this condition
+        self.apply(None, [])
+        self.remove = set()
+        self.remain = set()
     
     # Apply this strategy
     def apply(self, client_status, torrents):
