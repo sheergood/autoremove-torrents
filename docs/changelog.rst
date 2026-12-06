@@ -3,6 +3,15 @@
 ChangeLog
 ==========
 
+Version 1.6.3 (sheergood fork)
+------------------------------
+
+*Release Date: Sunday, 6 December 2026*
+
+* Free space conditions only measure torrents while space is still missing. In 1.6.2 they measured every torrent
+  (one client request each when the files are visible locally), even when the disk had enough free space.
+* qBittorrent 3.x/4.1: guard the swarm counts from the properties endpoint against -1.
+
 Version 1.6.2 (sheergood fork)
 ------------------------------
 
