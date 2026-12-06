@@ -1,4 +1,5 @@
 #-*- coding:utf-8 -*-
+import math
 from . import logger
 from .condition.avgdownloadspeed import AverageDownloadSpeedCondition
 from .condition.avguploadspeed import AverageUploadSpeedCondition
@@ -183,7 +184,7 @@ class Strategy(object):
     # Numbers must be real numbers >= 0 (a quoted "50" or a bool is a mistake)
     @staticmethod
     def _check_number(key, value, where):
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
             raise InvalidConfig("'%s' %s must be a number of 0 or more, got %r." % (key, where, value))
 
     # Apply Filters

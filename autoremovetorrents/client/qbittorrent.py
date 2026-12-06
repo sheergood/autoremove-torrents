@@ -17,6 +17,7 @@ from ..exception.loginfailure import LoginFailure
 from ..exception.connectionfailure import ConnectionFailure
 from ..exception.incompatibleapi import IncompatibleAPIVersion
 from ..exception.remotefailure import RemoteFailure
+from ..exception.invalidconfig import InvalidConfig
 
 # Timeout (seconds) for every request sent to qBittorrent,
 # so a hung WebUI can't block the script (and pile up cron jobs) forever
@@ -170,6 +171,9 @@ class qBittorrent(object):
 
     def __init__(self, host, api_key = None):
         host = host.rstrip('/')
+        if '://' not in host:
+            raise InvalidConfig("qBittorrent host must be the WebUI address with http:// or https://, "
+                "e.g. http://127.0.0.1:8080, not %r." % host)
         # Logger
         self._logger = logger.Logger.register(__name__)
 
@@ -601,10 +605,15 @@ class qBittorrent(object):
         if self._request_handler.api_major_version() != 'v2':
             return None
         try:
-            request = self._request_handler.torrent_list_of(torrent_hash_list)
-            if request.status_code != 200:
-                return None
-            wanted = set(torrent_hash_list)
-            return set(torrent['hash'] for torrent in request.json() if torrent['hash'] in wanted)
+            # In batches: a long URL can be rejected by a reverse proxy (HTTP 414)
+            still_there = set()
+            for i in range(0, len(torrent_hash_list), 100):
+                batch = torrent_hash_list[i:i + 100]
+                request = self._request_handler.torrent_list_of(batch)
+                if request.status_code != 200:
+                    return None
+                wanted = set(batch)
+                still_there.update(torrent['hash'] for torrent in request.json() if torrent['hash'] in wanted)
+            return still_there
         except Exception: # Can't check; never let the check itself fail the removal
             return None

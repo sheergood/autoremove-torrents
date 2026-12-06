@@ -3,7 +3,7 @@
 import os
 import time
 from deluge_client import DelugeRPCClient
-from deluge_client.client import DelugeClientException
+from deluge_client.client import DelugeClientException, RemoteException
 from ..torrent import Torrent
 from ..clientstatus import ClientStatus
 from ..torrentstatus import TorrentStatus
@@ -46,11 +46,17 @@ class Deluge(object):
             decode_utf8 = True, automatic_reconnect = False, timeout = RPC_TIMEOUT)
         try:
             self._client.connect()
-        except DelugeClientException as e:
+        except RemoteException as e: # The daemon answered: wrong username or password
             # Display class name of the exception if there is no error messages
             raise LoginFailure(e.args[0].split('\n')[0] if len(e.args) > 0 else e.__class__.__name__)
+        except DelugeClientException as e: # Lost connection, timeout, or not a Deluge daemon
+            raise ConnectionFailure('Cannot talk to the Deluge daemon at %s:%d (%s). Check that this is the daemon '
+                'port (daemon_port in core.conf, default 58846), not the WebUI port (8112).' % (
+                host, port, Deluge._error_text(e)))
         except (OSError, IOError) as e: # Connection refused, timeout, DNS failure, SSL errors...
-            raise ConnectionFailure('Cannot connect to the Deluge daemon at %s:%d: %s' % (host, port, e))
+            raise ConnectionFailure('Cannot connect to the Deluge daemon at %s:%d: %s. Check that Deluge is running '
+                'and that this is the daemon port (daemon_port in core.conf, default 58846), not the WebUI port '
+                '(8112).' % (host, port, e))
         except Exception as e: # e.g. the daemon closed the connection during the handshake
             raise ConnectionFailure('Cannot connect to the Deluge daemon at %s:%d: %s: %s' % (
                 host, port, e.__class__.__name__, e))
@@ -93,11 +99,18 @@ class Deluge(object):
     def _call(self, method, *args, **kwargs):
         try:
             return self._client.call(method, *args, **kwargs)
-        except DelugeClientException as e:
-            # Raise our own exception
-            raise RemoteFailure(e.args[0].split('\n')[0] if len(e.args) > 0 else e.__class__.__name__)
+        except RemoteException as e: # An error reported by the daemon
+            raise RemoteFailure(Deluge._error_text(e))
+        except DelugeClientException as e: # Lost connection, timeout, garbled reply: the connection is unusable
+            raise ConnectionFailure(Deluge._error_text(e))
         except (OSError, IOError) as e: # The connection was lost or timed out
             raise ConnectionFailure(str(e) or e.__class__.__name__)
+
+    # First line of an error, or its class name when it has no message
+    @staticmethod
+    def _error_text(e):
+        text = e.args[0].split('\n')[0] if len(e.args) > 0 and isinstance(e.args[0], str) else ''
+        return text or e.__class__.__name__
 
     # Get client status
     def client_status(self):

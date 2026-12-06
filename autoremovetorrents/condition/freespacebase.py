@@ -1,6 +1,6 @@
 from .. import logger
 from .sortbase import ConditionWithSort
-from ..util.datacheck import freed_bytes
+from ..util.datacheck import SpaceCounter
 from ..util.convertbytes import convert_bytes
 
 # FreeSpaceConditionBase:
@@ -14,6 +14,8 @@ class FreeSpaceConditionBase(ConditionWithSort):
     # Measuring what a torrent frees can cost a request to the client, so it is only done while
     # space is still missing.
     def apply(self, free_space, torrents, device = None):
+        counter = SpaceCounter(device)
+        counter.mark_gone(self.freeing)
         torrents = list(torrents)
         # Torrents already being removed with their data will free their space anyway:
         # count that space once, and don't pick them again
@@ -22,7 +24,7 @@ class FreeSpaceConditionBase(ConditionWithSort):
         if free_space < self._min and len(self.freeing) > 0:
             pending = 0
             for torrent in self.freeing:
-                pending += freed_bytes(torrent, device)
+                pending += counter.credit(torrent)
                 if free_space + pending >= self._min:
                     break
             if pending > 0:
@@ -36,10 +38,11 @@ class FreeSpaceConditionBase(ConditionWithSort):
             if free_space >= self._min:
                 self.remain.add(torrent)
                 continue
-            freed = freed_bytes(torrent, device)
-            # Removing a torrent that frees nothing on this disk (hard links, cross-seed, other disk): keep it
+            freed = counter.would_free(torrent)
+            # Removing a torrent that frees nothing on this disk (hard links, a cross-seed still in use,
+            # another disk): keep it
             if freed > 0:
-                free_space += freed
+                free_space += counter.credit(torrent)
                 self.remove.add(torrent)
             else:
                 self.remain.add(torrent)

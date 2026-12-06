@@ -10,7 +10,7 @@ from .exception.invalidconfig import InvalidConfig
 from .strategy import Strategy
 from autoremovetorrents.torrent import Torrent
 from .util.parsebool import parse_bool
-from .util.datacheck import hardlinked_files, remaining_files, freed_bytes
+from .util.datacheck import hardlinked_files, remaining_files, SpaceCounter
 from .util.convertbytes import convert_bytes
 
 # How long to wait (seconds) for the client to delete the files of removed torrents
@@ -147,26 +147,34 @@ class Task(object):
                 last_time = time.time()
         self._logger.info('Found %d torrent(s) in the client.' % len(self._torrents))
 
-    # Mark torrents whose files are the same as, inside or around another torrent's (cross-seeding),
-    # from their content paths: removing such a torrent frees no space by itself
+    # Group torrents whose files are the same as, inside or around another torrent's (cross-seeding),
+    # from their content paths: their space is only freed when all of them are removed
     def _mark_shared_files(self):
         by_path = {}
         for torrent in self._torrents:
             path = getattr(torrent, 'content_path', None)
             if path:
                 by_path.setdefault(os.path.normpath(path), []).append(torrent)
+        parent_of = {} # union-find over paths
+        def find(p):
+            while parent_of.get(p, p) != p:
+                p = parent_of[p]
+            return p
+        for path in by_path:
+            ancestor = os.path.dirname(path)
+            while ancestor and ancestor != os.path.dirname(ancestor):
+                if ancestor in by_path: # Inside another torrent's folder
+                    parent_of[find(path)] = find(ancestor)
+                ancestor = os.path.dirname(ancestor)
+        groups = {}
         for path, owners in by_path.items():
-            shared = len(owners) > 1
-            parent = os.path.dirname(path)
-            while parent and parent != os.path.dirname(parent):
-                if parent in by_path: # Inside another torrent's folder
-                    shared = True
-                    for other in by_path[parent]:
-                        other.shares_files = True
-                parent = os.path.dirname(parent)
-            if shared:
-                for torrent in owners:
+            groups.setdefault(find(path), []).extend(owners)
+        for members in groups.values():
+            if len(members) > 1:
+                members = tuple(members)
+                for torrent in members:
                     torrent.shares_files = True
+                    torrent.share_group = members
 
     # Apply strategies
     def _apply_strategies(self):
@@ -201,7 +209,9 @@ class Task(object):
         if len(groups[True]) + len(groups[False]) == 0:
             self._logger.info('Preview: nothing would be removed.')
             return
-        freed = sum(freed_bytes(t) for t in groups[True].values())
+        counter = SpaceCounter()
+        counter.mark_gone(groups[True].values())
+        freed = sum(counter.credit(t) for t in groups[True].values())
         self._logger.info('Preview (--view, nothing removed): %d torrent(s) would be removed WITH their data '
             '(about %s freed), %d without their data.', len(groups[True]), convert_bytes(freed), len(groups[False]))
         for delete_data in (True, False):
@@ -318,8 +328,10 @@ class Task(object):
             self._logger.debug('Cannot read data removal errors from the client: %s' % exc)
         # If this machine can see that all of the torrent's own files are gone, the client only failed to
         # remove its folder because of other files in it (e.g. qBittorrent 4.x: "Directory not empty")
-        own_files_gone = set(torrents[h].name for h, r in local_paths.items()
-            if r['own'] is not None and h not in pending)
+        # (client messages name the torrent, so a name counts only if every removed torrent with it is clean)
+        gone_hashes = set(h for h, r in local_paths.items() if r['own'] is not None and h not in pending)
+        own_files_gone = set(t.name for t in torrents.values()) - \
+            set(t.name for h, t in torrents.items() if h not in gone_hashes)
         for name, message in errors.items():
             if name in own_files_gone:
                 self._logger.warning('The files of %s were deleted, but the client reported: %s '
