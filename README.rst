@@ -499,10 +499,11 @@ Getting free-space rules right:
   with their data is counted first, so the rule only removes what is still missing.
 * When autoremove-torrents runs on the same machine as the client, the space a torrent frees is measured on its
   own files: the space they really use on disk, without files that are hard-linked elsewhere (e.g. a
-  Sonarr/Radarr library), files that are missing, files on another disk than ``free_space``'s ``path``, and
-  torrents that share their files with another torrent (cross-seeding). A torrent that would free nothing is
-  never removed *to free space*. Otherwise the torrent's size is used. Space isn't freed either when the client
-  moves files to the trash (see `Files stay on disk after removal`_).
+  Sonarr/Radarr library), files that are missing, and files on another disk than ``free_space``'s ``path``.
+  Torrents that share their files (cross-seeding) free that space once, when the last of them is removed; a
+  free-space rule never removes one copy of a cross-seed on its own, since that frees nothing. A torrent that
+  would free nothing is never removed *to free space*. Otherwise the torrent's size is used. Space isn't freed
+  either when the client moves files to the trash (see `Files stay on disk after removal`_).
 
 If the client can't report the free space (for example Deluge with a path that doesn't exist on the
 server), the condition is skipped with a warning and **nothing is removed**.
@@ -939,7 +940,10 @@ error. Common problems:
    * - ``Your IP address is banned ... (HTTP 403)``
      - Too many failed logins. Wait for the ban to expire (or restart qBittorrent), then fix the password.
    * - ``ConnectionFailure`` / ``Connection refused``
-     - Wrong host or port, the client isn't running, or (Deluge) remote connections aren't allowed.
+     - Wrong host or port, the client isn't running, or (Deluge) remote connections aren't allowed. For Deluge,
+       use the daemon port (``daemon_port`` in ``core.conf``, default 58846), not the WebUI port 8112.
+   * - ``qBittorrent host must be the WebUI address with http:// or https://``
+     - Write ``host: http://127.0.0.1:8080``, not ``127.0.0.1:8080`` (that form is only for Deluge).
    * - ``SSLError`` / ``CERTIFICATE_VERIFY_FAILED``
      - The HTTPS address uses a self-signed certificate. Connect to the local ``http://127.0.0.1:<port>``
        address instead.
@@ -1067,6 +1071,19 @@ Compared with the original project's 1.5.5:
 * **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
 * **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
   ``free_space`` path on a different disk than the torrents.
+* **Fourth audit (1.6.3, 1.6.4):**
+
+  - Free-space rules only measure torrents while space is still missing (1.6.2 made one client request per
+    torrent on every run).
+  - Cross-seeds removed together free their space once instead of nothing, so later free-space rules don't
+    remove extra torrents.
+  - Deluge: a dropped connection is a connection error (reconnect, then confirm removals); the WebUI port by
+    mistake gives a clear hint.
+  - qBittorrent: removal check in batches of 100 hashes (no HTTP 414 behind reverse proxies); a host without
+    ``http://`` is a clear configuration error.
+  - ``nan``/``inf`` numbers are rejected; same-named torrents don't hide each other's deletion errors; the
+    logger works without ``init()``; docs build without warnings.
+
 * **Third audit (1.6.2):**
 
   - Deluge cross-seed protection also reads the real files of the torrents that are *kept* (a kept torrent

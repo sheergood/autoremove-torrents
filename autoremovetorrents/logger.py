@@ -53,8 +53,11 @@ class Logger(object):
         # Configure logging
         logger.setLevel(logging.DEBUG)
 
-        # Add Handlers
-        logger.addHandler(Logger.file_handler)
-        logger.addHandler(Logger.console_handler)
+        # Add Handlers (none before init(), e.g. when used as a library: then nothing is logged)
+        for handler in (Logger.file_handler, Logger.console_handler):
+            if handler is not None:
+                logger.addHandler(handler)
+        if len(logger.handlers) == 0:
+            logger.addHandler(logging.NullHandler())
 
         return logger

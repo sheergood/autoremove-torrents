@@ -37,16 +37,17 @@ def remaining_files(path, limit = 5, max_count = 10000):
 # files with other hard links (e.g. a Sonarr/Radarr library copy), missing files or files on other disks.
 # A torrent that shares its files with another torrent (cross-seeding) frees nothing.
 # When the files aren't visible from this machine, the torrent's size is used.
-def freed_bytes(torrent, device = None):
+# ignore_shared: measure the files even if other torrents use them too (used when all of them are removed)
+def freed_bytes(torrent, device = None, ignore_shared = False):
     cache = torrent.__dict__.setdefault('_freed_cache', {})
-    if device in cache:
-        return cache[device]
-    cache[device] = _freed_bytes(torrent, device)
-    return cache[device]
+    key = (device, ignore_shared)
+    if key not in cache:
+        cache[key] = _freed_bytes(torrent, device, ignore_shared)
+    return cache[key]
 
-def _freed_bytes(torrent, device):
+def _freed_bytes(torrent, device, ignore_shared):
     size = getattr(torrent, 'size', 0) or 0
-    if getattr(torrent, 'shares_files', False):
+    if getattr(torrent, 'shares_files', False) and not ignore_shared:
         return 0
     places = [getattr(torrent, k, None) for k in ('root_path', 'content_path', 'storage_path')]
     if not any(p and os.path.exists(p) for p in places):
@@ -75,6 +76,37 @@ def _freed_bytes(torrent, device):
             continue
         freed += st.st_blocks * 512 if hasattr(st, 'st_blocks') else st.st_size
     return freed
+
+# Counts the space freed by torrents that are removed with their data. Torrents sharing their files
+# (cross-seeding, see Task._mark_shared_files) free that space once, when the last of them is removed.
+class SpaceCounter(object):
+    def __init__(self, device = None):
+        self._device = device
+        self._gone = set()      # hashes of torrents removed with their data
+        self._credited = set()  # groups whose space was already counted
+
+    # Note torrents as removed with their data, without measuring anything
+    def mark_gone(self, torrents):
+        self._gone.update(t.hash for t in torrents)
+
+    # Space that removing `torrent` (with its data) frees, given what is already gone
+    def would_free(self, torrent):
+        group = getattr(torrent, 'share_group', None)
+        if not getattr(torrent, 'shares_files', False) or not group:
+            return freed_bytes(torrent, self._device)
+        key = frozenset(m.hash for m in group)
+        if key in self._credited or not all(h in self._gone or h == torrent.hash for h in key):
+            return 0 # Another torrent still needs these files, or their space was already counted
+        return max(freed_bytes(m, self._device, ignore_shared = True) for m in group)
+
+    # Count `torrent` as removed with its data; returns the space it frees
+    def credit(self, torrent):
+        freed = self.would_free(torrent)
+        self._gone.add(torrent.hash)
+        group = getattr(torrent, 'share_group', None)
+        if getattr(torrent, 'shares_files', False) and group and freed > 0:
+            self._credited.add(frozenset(m.hash for m in group))
+        return freed
 
 def _walk_files(path):
     if os.path.isfile(path) or os.path.islink(path):

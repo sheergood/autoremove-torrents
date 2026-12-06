@@ -3,6 +3,20 @@
 ChangeLog
 ==========
 
+Version 1.6.4 (sheergood fork)
+------------------------------
+
+*Release Date: Sunday, 6 December 2026*
+
+* Cross-seeded torrents removed together free their space once (it counted as nothing, so later free-space rules
+  removed extra torrents); the ``--view`` preview counts it the same way.
+* Deluge: a lost connection, timeout or wrong port (WebUI 8112) is a connection error with a hint; after it, the
+  daemon is reconnected before removals are confirmed.
+* qBittorrent: removal confirmation in batches of 100 hashes (avoids HTTP 414 behind reverse proxies); a ``host``
+  without ``http://`` or ``https://`` is a configuration error.
+* ``nan`` and ``inf`` are rejected in the configuration; torrents with the same name no longer hide each other's
+  deletion errors; logging works without ``Logger.init()``; Sphinx builds without warnings.
+
 Version 1.6.3 (sheergood fork)
 ------------------------------
 
