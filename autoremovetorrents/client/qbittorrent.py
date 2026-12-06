@@ -383,10 +383,11 @@ class qBittorrent(object):
                 torrent_obj.downloading_time = max(properties['time_elapsed'] - properties['seeding_time'], 0)
             torrent_obj.upload_speed = properties['up_speed']
             torrent_obj.download_speed = properties['dl_speed']
-            torrent_obj.seeder = properties['seeds_total']
-            torrent_obj.connected_seeder = properties['seeds']
-            torrent_obj.leecher = properties['peers_total']
-            torrent_obj.connected_leecher = properties['peers']
+            # -1 = unknown (qBittorrent normally falls back to the peer list itself)
+            torrent_obj.connected_seeder = max(properties['seeds'], 0)
+            torrent_obj.connected_leecher = max(properties['peers'], 0)
+            torrent_obj.seeder = properties['seeds_total'] if properties['seeds_total'] >= 0 else torrent_obj.connected_seeder
+            torrent_obj.leecher = properties['peers_total'] if properties['peers_total'] >= 0 else torrent_obj.connected_leecher
             # -1 means unknown (e.g. never active)
             torrent_obj.average_upload_speed = max(properties['up_speed_avg'], 0)
             torrent_obj.average_download_speed = max(properties['dl_speed_avg'], 0)
