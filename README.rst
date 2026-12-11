@@ -1082,7 +1082,7 @@ Compared with the original project's 1.5.5:
 * **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
 * **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
   ``free_space`` path on a different disk than the torrents.
-* **Fifth audit (1.6.5):**
+* **Fifth audit (1.6.5, 1.6.6):**
 
   - Space and count limits always run after the simple conditions of a strategy, so their position in the
     YAML no longer changes what is removed.
@@ -1094,6 +1094,10 @@ Compared with the original project's 1.5.5:
   - Cross-seeds: a copy removed without its data no longer blocks the space count; torrents without their
     own folder are grouped on demand; Windows-style paths are compared correctly.
   - 197 unit tests for the 1.6.x fixes were added to the repository.
+  - 1.6.6: a pack of loose files that overlaps several other torrents is always one cross-seed group,
+    whichever torrent is looked at first (its space could be counted while one of them was still kept);
+    a Windows qBittorrent checked from Linux recognises "Don't create subfolder" torrents when the save
+    path ends with a backslash or differs in letter case.
 
 * **Fourth audit (1.6.3, 1.6.4):**
 

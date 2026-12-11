@@ -3,6 +3,17 @@
 ChangeLog
 ==========
 
+Version 1.6.6 (sheergood fork)
+------------------------------
+
+*Release Date: Friday, 11 December 2026*
+
+* Cross-seeds: a torrent without its own folder that overlaps several other torrents forms one group with all of them,
+  whichever torrent is looked at first. Before, the group could be incomplete and the space of a file still used by a
+  kept torrent could be counted as freed.
+* qBittorrent on Windows checked from another system: the save path is compared as a normalized path (trailing
+  backslash, separators, letter case) when detecting torrents without their own folder.
+
 Version 1.6.5 (sheergood fork)
 ------------------------------
 

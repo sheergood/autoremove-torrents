@@ -207,6 +207,7 @@ class Task(object):
                 loose.setdefault(path_key(storage), []).append(torrent)
         if len(loose) == 0:
             return
+        todo = {} # hash -> torrents it may share files with, for the torrents not looked at yet
         for torrent in self._torrents:
             path = getattr(torrent, 'content_path', None)
             if path:
@@ -219,7 +220,8 @@ class Task(object):
                 candidates = [t for t in loose.get(folder, []) if t is not torrent] + \
                     [t for p, ts in by_path.items() if is_inside(p, folder) for t in ts]
             if len(candidates) > 0:
-                torrent.set_share_resolver(lambda t=torrent, c=candidates: Task._resolve_shared(t, c))
+                todo[torrent.hash] = candidates
+                torrent.set_share_resolver(lambda t=torrent: Task._resolve_shared(t, todo))
 
     # Put torrents in one share group (merging the groups they are already in)
     @staticmethod
@@ -234,12 +236,21 @@ class Task(object):
             member.shares_files = True
             member.share_group = members
 
-    # Find which of `candidates` really use files of `torrent`, and group them
+    # Find which torrents really use files of `torrent`, and group them. The torrents found are looked at
+    # too (they may share other files with torrents that `torrent` doesn't touch), so that the group is
+    # complete whichever of its torrents is asked about first.
     @staticmethod
-    def _resolve_shared(torrent, candidates):
-        sharing = [other for other in candidates if Task._shares_files(torrent, [other]) is not None]
-        if len(sharing) > 0:
-            Task._join_share_group([torrent] + sharing)
+    def _resolve_shared(torrent, todo):
+        queue = [torrent]
+        while len(queue) > 0:
+            current = queue.pop()
+            candidates = todo.pop(current.hash, None)
+            if candidates is None:
+                continue # Already looked at (or nothing it could share with)
+            sharing = [other for other in candidates if Task._shares_files(current, [other]) is not None]
+            if len(sharing) > 0:
+                Task._join_share_group([current] + sharing)
+                queue.extend(sharing)
 
     # Apply strategies
     def _apply_strategies(self):

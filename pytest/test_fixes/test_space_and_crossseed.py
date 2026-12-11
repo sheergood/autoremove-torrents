@@ -98,6 +98,45 @@ def test_loose_file_torrents_are_grouped_on_demand(tmp_path):
     assert set(pack.share_group) == {pack, single}
     assert counter.would_free(alone) >= MiB
 
+# A pack of loose files overlapping two single-file torrents is one group of three,
+# whichever torrent is asked about first
+@pytest.mark.parametrize('order', [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)])
+def test_loose_file_group_does_not_depend_on_order(order):
+    def build():
+        pack = make_torrent('pack', content_path = None, storage_path = '/dl', files = ['/dl/e1.mkv', '/dl/e2.mkv'])
+        single1 = make_torrent('single1', content_path = '/dl/e1.mkv', storage_path = '/dl', files = ['/dl/e1.mkv'])
+        single2 = make_torrent('single2', content_path = '/dl/e2.mkv', storage_path = '/dl', files = ['/dl/e2.mkv'])
+        other = make_torrent('other', content_path = '/dl/z.mkv', storage_path = '/dl', files = ['/dl/z.mkv'])
+        task = Task.__new__(Task); task._torrents = [pack, single1, single2, other]; task._mark_shared_files()
+        return [pack, single1, single2], other
+    torrents, other = build()
+    torrents[order[0]].resolve_shared()                # only the first one is asked about
+    for torrent in torrents:
+        assert set(torrent.share_group) == set(torrents)
+    assert not getattr(other, 'shares_files', False)
+
+    # 'pack' leaves through another condition and 'single2' stays: e2.mkv is still in use,
+    # so removing 'single1' must not be counted as freeing the whole pack
+    torrents, other = build()
+    pack, single1, single2 = torrents
+    counter = SpaceCounter()
+    counter.mark_gone([pack])
+    assert counter.would_free(single1) == 0
+    counter.mark_gone([single1])
+    assert counter.would_free(single2) > 0             # the last one frees the space
+
+# Chains are followed: a - b share one file, b - c another
+def test_loose_file_chain_is_one_group():
+    a = make_torrent('a', content_path = None, storage_path = '/dl', files = ['/dl/1.mkv', '/dl/2.mkv'])
+    b = make_torrent('b', content_path = None, storage_path = '/dl', files = ['/dl/2.mkv', '/dl/3.mkv'])
+    c = make_torrent('c', content_path = None, storage_path = '/dl', files = ['/dl/3.mkv', '/dl/4.mkv'])
+    d = make_torrent('d', content_path = None, storage_path = '/dl', files = ['/dl/9.mkv'])
+    task = Task.__new__(Task); task._torrents = [a, b, c, d]; task._mark_shared_files()
+    a.resolve_shared()
+    assert set(a.share_group) == set(c.share_group) == {a, b, c}
+    d.resolve_shared()
+    assert not getattr(d, 'shares_files', False)
+
 @pytest.mark.parametrize('mine, other, shared', [
     ('/dl/Show', '/dl/Show', True),
     ('/dl/Show', '/dl/Show/e1.mkv', True),
