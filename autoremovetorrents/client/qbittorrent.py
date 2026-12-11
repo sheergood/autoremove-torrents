@@ -18,6 +18,7 @@ from ..exception.connectionfailure import ConnectionFailure
 from ..exception.incompatibleapi import IncompatibleAPIVersion
 from ..exception.remotefailure import RemoteFailure
 from ..exception.invalidconfig import InvalidConfig
+from ..util.paths import path_key
 
 # Timeout (seconds) for every request sent to qBittorrent,
 # so a hung WebUI can't block the script (and pile up cron jobs) forever
@@ -455,9 +456,10 @@ class qBittorrent(object):
             content_path = torrent['content_path']
             if not content_path: # Empty while a magnet link has no metadata yet: no files, no path
                 return None
-        normalized = os.path.normpath(content_path)
+        # Compared as path keys: the client may run on Windows (D:\dl\ and d:/DL are the same folder)
+        normalized = path_key(content_path)
         for key in ('save_path', 'download_path'):
-            if torrent.get(key) and os.path.normpath(torrent[key]) == normalized:
+            if torrent.get(key) and path_key(torrent[key]) == normalized:
                 return None
         return content_path
 

@@ -127,6 +127,10 @@ def test_qbittorrent_states(state, status):
     ({'name': 'magnet', 'content_path': '', 'save_path': '/dl'}, None),                      # no metadata yet
     ({'name': 'Old', 'save_path': '/dl'}, '/dl/Old'),                                        # older qBittorrent
     ({'name': '', 'save_path': '/dl'}, None),
+    # A Windows client checked from Linux: trailing backslash, other separators or letter case
+    ({'name': 'Pack', 'content_path': 'D:\\dl', 'save_path': 'D:\\dl\\'}, None),
+    ({'name': 'Pack', 'content_path': 'D:\\dl', 'save_path': 'd:/DL'}, None),
+    ({'name': 'X', 'content_path': 'D:\\dl\\X', 'save_path': 'D:\\dl\\'}, 'D:\\dl\\X'),
 ])
 def test_qbittorrent_content_path(torrent, expected):
     assert qBittorrent._content_path(torrent) == expected
