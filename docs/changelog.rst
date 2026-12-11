@@ -3,6 +3,23 @@
 ChangeLog
 ==========
 
+Version 1.6.5 (sheergood fork)
+------------------------------
+
+*Release Date: Friday, 11 December 2026*
+
+* Inside a strategy, the space and count limits (``free_space``, ``remote_free_space``, ``seed_size``,
+  ``maximum_number``) run after the other conditions, wherever they are written. Written above ``seeding_time`` or
+  ``ratio``, they used to remove more than needed.
+* Configuration checks: ``last_activity: never`` with surrounding spaces (crashed at run time), ``last_activity < never``
+  (operator ignored), empty ``path``, names YAML reads as booleans (``no``, ``on``), unknown status names (now at read
+  time) and unset ``$(NAME)`` environment variables (also expanded in free space paths).
+* qBittorrent: HTTP 502/503/504 and web pages (login portals, wrong addresses) are connection errors instead of a
+  successful or failed login; no path is invented for magnet links without metadata.
+* Cross-seeds: space is counted when one copy is removed without data and the other with it; torrents without their own
+  folder are grouped on demand; Windows-style paths are compared correctly.
+* Unit tests for the 1.6.x fixes (``pytest/test_fixes``); ``setup.py`` no longer lists Python 2 dependencies.
+
 Version 1.6.4 (sheergood fork)
 ------------------------------
 

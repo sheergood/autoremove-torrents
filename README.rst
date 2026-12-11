@@ -258,7 +258,9 @@ have to keep secrets in the file. Write ``$(VARIABLE_NAME)`` anywhere in the val
      username: $(QBT_USER)
      password: $(QBT_PASS)
 
-If the variable isn't set, the text is used as-is.
+If a variable isn't set, the task stops with an error naming it (sending the literal text as a password on
+every run would get your IP banned by qBittorrent). ``$(NAME)`` also works in the ``path`` of ``free_space``
+and ``remote_free_space``.
 
 Filters
 +++++++
@@ -567,8 +569,10 @@ Parameters for ``remove``:
 How strategies combine
 ++++++++++++++++++++++
 
-* Inside a strategy, conditions are applied in the order they're written; each one only looks at the
-  torrents the previous ones kept. A torrent is removed if **any** condition matches.
+* Inside a strategy, the simple conditions (``ratio``, ``seeding_time``, ``remove``...) are applied first, then
+  the space and count limits (``free_space``, ``remote_free_space``, ``seed_size``, ``maximum_number``),
+  wherever they are written. Each one only looks at the torrents the previous ones kept. A torrent is removed
+  if **any** condition matches.
 * A strategy with filters but no condition removes nothing.
 * With several strategies, the removed torrents are all strategies' results added together.
 * Each strategy sees **all** torrents. The space and count conditions (``free_space``, ``remote_free_space``,
@@ -942,6 +946,13 @@ error. Common problems:
    * - ``ConnectionFailure`` / ``Connection refused``
      - Wrong host or port, the client isn't running, or (Deluge) remote connections aren't allowed. For Deluge,
        use the daemon port (``daemon_port`` in ``core.conf``, default 58846), not the WebUI port 8112.
+   * - ``answered with a web page, not the qBittorrent API`` or ``HTTP 502/503/504``
+     - The address points at a reverse proxy, a login portal or another web application, or the proxy is up
+       while qBittorrent is down. Use the direct address ``http://127.0.0.1:<port>``.
+   * - ``The environment variable ... is not set``
+     - The config uses ``$(NAME)`` but the variable doesn't exist where the tool runs (cron and systemd
+       don't read your shell profile). Set it in the unit (``Environment=`` / ``EnvironmentFile=``) or
+       write the value in the config.
    * - ``qBittorrent host must be the WebUI address with http:// or https://``
      - Write ``host: http://127.0.0.1:8080``, not ``127.0.0.1:8080`` (that form is only for Deluge).
    * - ``SSLError`` / ``CERTIFICATE_VERIFY_FAILED``
@@ -1071,6 +1082,19 @@ Compared with the original project's 1.5.5:
 * **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
 * **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
   ``free_space`` path on a different disk than the torrents.
+* **Fifth audit (1.6.5):**
+
+  - Space and count limits always run after the simple conditions of a strategy, so their position in the
+    YAML no longer changes what is removed.
+  - Config checks: ``last_activity: "never "`` with spaces and ``last_activity < never`` (crash / ignored
+    operator), empty ``path``, names that YAML reads as true/false (``no``, ``on``), unknown status names at
+    read time, and unset ``$(NAME)`` variables are all reported before anything runs.
+  - qBittorrent behind a reverse proxy: a 502/503/504 or a web page (login portal, wrong address) is reported
+    as a connection problem, not as a successful or failed login.
+  - Cross-seeds: a copy removed without its data no longer blocks the space count; torrents without their
+    own folder are grouped on demand; Windows-style paths are compared correctly.
+  - 197 unit tests for the 1.6.x fixes were added to the repository.
+
 * **Fourth audit (1.6.3, 1.6.4):**
 
   - Free-space rules only measure torrents while space is still missing (1.6.2 made one client request per

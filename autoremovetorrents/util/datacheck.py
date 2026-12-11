@@ -82,15 +82,20 @@ def _freed_bytes(torrent, device, ignore_shared):
 class SpaceCounter(object):
     def __init__(self, device = None):
         self._device = device
-        self._gone = set()      # hashes of torrents removed with their data
+        self._gone = set()      # hashes of torrents being removed (with or without their data)
         self._credited = set()  # groups whose space was already counted
 
-    # Note torrents as removed with their data, without measuring anything
+    # Note torrents as being removed, without measuring anything. A torrent removed without its data
+    # frees nothing itself, but no longer keeps a cross-seed's files in use.
     def mark_gone(self, torrents):
         self._gone.update(t.hash for t in torrents)
 
     # Space that removing `torrent` (with its data) frees, given what is already gone
     def would_free(self, torrent):
+        try:
+            torrent.resolve_shared() # Torrents without their own folder: find out now if they share files
+        except Exception:
+            pass
         group = getattr(torrent, 'share_group', None)
         if not getattr(torrent, 'shares_files', False) or not group:
             return freed_bytes(torrent, self._device)

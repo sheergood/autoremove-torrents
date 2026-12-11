@@ -38,6 +38,7 @@ class qBittorrent(object):
         # Check API Compatibility
         def check_compatibility(self):
             request = self._session.get(self._host+'/version/api')
+            qBittorrent._check_gateway(request, self._host)
             return request.status_code != 404 # compatible if API exsits
 
         # Get API major version
@@ -94,6 +95,7 @@ class qBittorrent(object):
         # Without a session this endpoint answers 403, which still proves it exists
         def check_compatibility(self):
             request = self._session.get(self._host+'/api/v2/app/webapiVersion')
+            qBittorrent._check_gateway(request, self._host)
             return request.status_code != 404 # compatible if API exsits
 
         # Get API major version
@@ -171,6 +173,7 @@ class qBittorrent(object):
 
     def __init__(self, host, api_key = None):
         host = host.rstrip('/')
+        self._host = host
         if '://' not in host:
             raise InvalidConfig("qBittorrent host must be the WebUI address with http:// or https://, "
                 "e.g. http://127.0.0.1:8080, not %r." % host)
@@ -200,6 +203,22 @@ class qBittorrent(object):
             raise ConnectionFailure(str(exc))
         if self._request_handler is None:
             raise IncompatibleAPIVersion('Incompatible qbittorrent client. The current API version may be unsupported.')
+
+    # A reverse proxy answers 502/503/504 when qBittorrent behind it is down
+    @staticmethod
+    def _check_gateway(request, host):
+        if request.status_code in (502, 503, 504):
+            raise ConnectionFailure('%s answered HTTP %d: the web server is up, but qBittorrent behind it is not '
+                'reachable.' % (host, request.status_code))
+
+    # qBittorrent never answers these requests with a web page; a login portal, a wrong path
+    # or another program does
+    @staticmethod
+    def _check_not_html(request, host):
+        if request.text.lstrip()[:1] == '<':
+            raise ConnectionFailure("%s answered with a web page, not the qBittorrent API. Check the address "
+                "(port, any sub-path), or that no login portal (e.g. Authelia, Cloudflare Access) is in front "
+                "of it." % host)
 
     # Send a request and make sure it succeeded
     @staticmethod
@@ -241,9 +260,13 @@ class qBittorrent(object):
                 request = self._request_handler.client_version()
             except requests.exceptions.RequestException as exc:
                 raise ConnectionFailure(str(exc))
+            qBittorrent._check_gateway(request, self._host)
             if request.status_code in (401, 403):
                 raise LoginFailure('qBittorrent rejected the API key (HTTP %d): the key is wrong, no API key is set '
                     'in qBittorrent, or this qBittorrent is older than 5.2.' % request.status_code)
+            if request.status_code != 200:
+                raise LoginFailure('The server returned HTTP %d.' % request.status_code)
+            qBittorrent._check_not_html(request, self._host)
             return
 
         try:
@@ -253,9 +276,11 @@ class qBittorrent(object):
 
         # qBittorrent < 5.2: HTTP 200 with body 'Ok.' or 'Fails.'
         # qBittorrent >= 5.2: HTTP 200/204 on success, 401 on wrong credentials
+        qBittorrent._check_gateway(request, self._host)
         if request.status_code in (200, 204):
             if request.text.strip() == 'Fails.':
                 raise LoginFailure('Wrong username or password.')
+            qBittorrent._check_not_html(request, self._host)
             self._logged_in = True
         elif request.status_code == 401:
             raise LoginFailure('Wrong username or password (HTTP 401). If the credentials are right, '
@@ -283,10 +308,10 @@ class qBittorrent(object):
     def client_status(self):
         try:
             status = self._request_handler.transfer_info(lambda r: qBittorrent._checked(r, 'Getting transfer info'))
+        except ValueError: # (requests' JSON error is also a RequestException, so this comes first)
+            raise RemoteFailure('Getting transfer info: the server did not return JSON (is host the qBittorrent WebUI?).')
         except requests.exceptions.RequestException as exc:
             raise ConnectionFailure('Getting transfer info: %s' % exc)
-        except ValueError:
-            raise RemoteFailure('Getting transfer info: the server did not return JSON (is host the qBittorrent WebUI?).')
 
         cs = ClientStatus()
         # Remote free space checker
@@ -421,11 +446,15 @@ class qBittorrent(object):
     # then qBittorrent reports the whole save folder, which also holds other torrents' files.
     @staticmethod
     def _content_path(torrent):
-        content_path = torrent.get('content_path')
-        if not content_path:
-            if torrent.get('save_path'): # Older qBittorrent
-                return os.path.join(torrent['save_path'], torrent['name'])
-            return None
+        if 'content_path' not in torrent:
+            # Older qBittorrent: the best guess is the save folder plus the name
+            if not torrent.get('save_path') or not torrent.get('name'):
+                return None
+            content_path = os.path.join(torrent['save_path'], torrent['name'])
+        else:
+            content_path = torrent['content_path']
+            if not content_path: # Empty while a magnet link has no metadata yet: no files, no path
+                return None
         normalized = os.path.normpath(content_path)
         for key in ('save_path', 'download_path'):
             if torrent.get(key) and os.path.normpath(torrent[key]) == normalized:

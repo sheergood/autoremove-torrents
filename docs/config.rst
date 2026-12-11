@@ -47,6 +47,9 @@ Centainly, the configuration file can contain more than one task blocks, and a t
 
 .. note::
 
+   Inside a strategy, the simple conditions are applied first and the space and count limits (``free_space``,
+   ``remote_free_space``, ``seed_size``, ``maximum_number``) last, wherever they are written.
+
    The whole configuration is checked before anything is removed. Unknown keys (typos), duplicate keys, quoted or
    negative numbers, empty filters, unknown status names and unknown ``action`` values stop the task with an error
    that names the problem; nothing is removed for that task.

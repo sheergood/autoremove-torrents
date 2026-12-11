@@ -12,6 +12,7 @@ from autoremovetorrents.torrent import Torrent
 from .util.parsebool import parse_bool
 from .util.datacheck import hardlinked_files, remaining_files, SpaceCounter
 from .util.convertbytes import convert_bytes
+from .util.paths import path_key, is_inside, parent_key
 
 # How long to wait (seconds) for the client to delete the files of removed torrents
 DATA_REMOVAL_WAIT = 30
@@ -41,13 +42,26 @@ class Task(object):
             if not conf.get(key):
                 raise InvalidConfig("Task '%s' is missing '%s'." % (self._name, key))
 
-        # Replace environment variables $(NAME) anywhere in these values; unknown variables are kept as-is
-        pattern = re.compile(r'\$\(([^\)]+)\)')
-        replace_keys = ['host', 'username', 'password', 'api_key']
-        for key in replace_keys:
+        # Replace environment variables $(NAME) anywhere in these values. A variable that isn't set stops
+        # the task: sending the literal text as a password on every run would get the IP banned.
+        for key in ['host', 'username', 'password', 'api_key']:
             if conf.get(key) is not None:
-                conf[key] = pattern.sub(
-                    lambda m: os.environ.get(m.group(1), m.group(0)), str(conf[key]))
+                conf[key] = self._expand_env(str(conf[key]), "'%s' of task '%s'" % (key, self._name))
+        # ... and in the path of the free space conditions
+        if isinstance(conf.get('strategies'), dict):
+            strategies = {}
+            for strategy_name, strategy_conf in conf['strategies'].items():
+                if isinstance(strategy_conf, dict):
+                    strategy_conf = dict(strategy_conf)
+                    for cond in ('free_space', 'remote_free_space'):
+                        settings = strategy_conf.get(cond)
+                        if isinstance(settings, dict) and isinstance(settings.get('path'), str):
+                            settings = dict(settings)
+                            settings['path'] = self._expand_env(settings['path'],
+                                "'%s.path' of strategy '%s'" % (cond, strategy_name))
+                            strategy_conf[cond] = settings
+                strategies[strategy_name] = strategy_conf
+            conf['strategies'] = strategies
 
         # Read configurations
         self._client_name = str(conf['client'])
@@ -99,6 +113,16 @@ class Task(object):
             '*' * len(self._password) if self._password else '(empty)',
             '(set)' if self._api_key else '(not set)')
         self._logger.debug('Remove Torrents: %s, Remove Torrents and Data: %s', self._enabled_remove, self._delete_data)
+
+    # Replace $(NAME) with the environment variable NAME
+    @staticmethod
+    def _expand_env(text, where):
+        def value(match):
+            name = match.group(1)
+            if name not in os.environ:
+                raise InvalidConfig("The environment variable %s used in %s is not set." % (name, where))
+            return os.environ[name]
+        return re.sub(r'\$\(([^\)]+)\)', value, text)
 
     # Login client
     def _login(self):
@@ -154,27 +178,68 @@ class Task(object):
         for torrent in self._torrents:
             path = getattr(torrent, 'content_path', None)
             if path:
-                by_path.setdefault(os.path.normpath(path), []).append(torrent)
+                by_path.setdefault(path_key(path), []).append(torrent)
         parent_of = {} # union-find over paths
         def find(p):
             while parent_of.get(p, p) != p:
                 p = parent_of[p]
             return p
         for path in by_path:
-            ancestor = os.path.dirname(path)
-            while ancestor and ancestor != os.path.dirname(ancestor):
+            ancestor = parent_key(path)
+            while ancestor and ancestor != parent_key(ancestor):
                 if ancestor in by_path: # Inside another torrent's folder
                     parent_of[find(path)] = find(ancestor)
-                ancestor = os.path.dirname(ancestor)
+                ancestor = parent_key(ancestor)
         groups = {}
         for path, owners in by_path.items():
             groups.setdefault(find(path), []).extend(owners)
         for members in groups.values():
             if len(members) > 1:
-                members = tuple(members)
-                for torrent in members:
-                    torrent.shares_files = True
-                    torrent.share_group = members
+                Task._join_share_group(members)
+
+        # Torrents without a folder of their own keep their files loose in a folder next to other
+        # torrents' files. Whether they share files can only be told from their file lists, which
+        # cost a request each: do it only when a free space condition needs to know.
+        loose = {}
+        for torrent in self._torrents:
+            storage = getattr(torrent, 'storage_path', None)
+            if storage and not getattr(torrent, 'content_path', None):
+                loose.setdefault(path_key(storage), []).append(torrent)
+        if len(loose) == 0:
+            return
+        for torrent in self._torrents:
+            path = getattr(torrent, 'content_path', None)
+            if path:
+                candidates = [t for folder, ts in loose.items() if is_inside(path_key(path), folder) for t in ts]
+            else:
+                storage = getattr(torrent, 'storage_path', None)
+                if not storage:
+                    continue
+                folder = path_key(storage)
+                candidates = [t for t in loose.get(folder, []) if t is not torrent] + \
+                    [t for p, ts in by_path.items() if is_inside(p, folder) for t in ts]
+            if len(candidates) > 0:
+                torrent.set_share_resolver(lambda t=torrent, c=candidates: Task._resolve_shared(t, c))
+
+    # Put torrents in one share group (merging the groups they are already in)
+    @staticmethod
+    def _join_share_group(torrents):
+        members = []
+        for torrent in torrents:
+            for member in getattr(torrent, 'share_group', None) or (torrent,):
+                if member not in members:
+                    members.append(member)
+        members = tuple(members)
+        for member in members:
+            member.shares_files = True
+            member.share_group = members
+
+    # Find which of `candidates` really use files of `torrent`, and group them
+    @staticmethod
+    def _resolve_shared(torrent, candidates):
+        sharing = [other for other in candidates if Task._shares_files(torrent, [other]) is not None]
+        if len(sharing) > 0:
+            Task._join_share_group([torrent] + sharing)
 
     # Apply strategies
     def _apply_strategies(self):
@@ -210,7 +275,7 @@ class Task(object):
             self._logger.info('Preview: nothing would be removed.')
             return
         counter = SpaceCounter()
-        counter.mark_gone(groups[True].values())
+        counter.mark_gone(list(groups[True].values()) + list(groups[False].values()))
         freed = sum(counter.credit(t) for t in groups[True].values())
         self._logger.info('Preview (--view, nothing removed): %d torrent(s) would be removed WITH their data '
             '(about %s freed), %d without their data.', len(groups[True]), convert_bytes(freed), len(groups[False]))
@@ -403,36 +468,36 @@ class Task(object):
     # Return a torrent from `others` whose files are the same as, inside or around torrent's files
     @staticmethod
     def _shares_files(torrent, others):
-        def inside(path, folder): # path == folder or path is in folder
-            return path == folder or path.startswith(folder + os.sep)
+        def keys(paths):
+            return [path_key(p) for p in paths] if paths else None
 
         path = getattr(torrent, 'content_path', None)
-        path = os.path.normpath(path) if path else None
+        path = path_key(path) if path else None
         my_files = None
         if path is None: # No folder of its own: compare file by file
-            my_files = Task._files_of(torrent)
+            my_files = keys(Task._files_of(torrent))
             if not my_files:
                 return None # Unknown files: nothing to compare (same as before)
         for other in others:
             other_path = getattr(other, 'content_path', None)
-            other_path = os.path.normpath(other_path) if other_path else None
+            other_path = path_key(other_path) if other_path else None
             if path is not None and other_path is not None:
-                if inside(path, other_path) or inside(other_path, path):
+                if is_inside(path, other_path) or is_inside(other_path, path):
                     return other
             elif path is not None:
                 # The other torrent's files are loose in a folder; only look if that folder could hold ours
                 storage = getattr(other, 'storage_path', None)
-                if storage and inside(path, os.path.normpath(storage)):
-                    other_files = Task._files_of(other) or []
-                    if any(inside(f, path) for f in other_files):
+                if storage and is_inside(path, path_key(storage)):
+                    other_files = keys(Task._files_of(other)) or []
+                    if any(is_inside(f, path) for f in other_files):
                         return other
             elif other_path is not None:
-                if any(inside(f, other_path) for f in my_files):
+                if any(is_inside(f, other_path) for f in my_files):
                     return other
             else:
                 storage, other_storage = getattr(torrent, 'storage_path', None), getattr(other, 'storage_path', None)
-                if storage and other_storage and os.path.normpath(storage) == os.path.normpath(other_storage):
-                    if set(my_files) & set(Task._files_of(other) or []):
+                if storage and other_storage and path_key(storage) == path_key(other_storage):
+                    if set(my_files) & set(keys(Task._files_of(other)) or []):
                         return other
         return None
 
