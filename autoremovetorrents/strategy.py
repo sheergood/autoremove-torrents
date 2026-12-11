@@ -133,6 +133,16 @@ class Strategy(object):
                 values = value if isinstance(value, list) else [value]
                 if len(values) == 0 or any(v is None or isinstance(v, (dict, list)) for v in values):
                     raise InvalidConfig("'%s' %s needs one or more names, got %r." % (key, where, value))
+                for v in values:
+                    # YAML reads unquoted no/off/on/yes/true/false as booleans, not as names
+                    if isinstance(v, bool):
+                        raise InvalidConfig("'%s' %s contains a name that YAML reads as %s (no, off, on, yes, true and "
+                            "false are special words). Put the name in quotes, e.g. 'no'." % (key, where,
+                            'true' if v else 'false'))
+                    if isinstance(v, str) and v.strip() == '':
+                        raise InvalidConfig("'%s' %s contains an empty name." % (key, where))
+                if key in ('status', 'excluded_status'):
+                    StatusFilter(False, [str(v) for v in values], []) # Raises on an unknown status name
             elif key in SORT_CONDITION_SETTINGS:
                 conditions += 1
                 self._validate_sort_condition(key, value, where)
@@ -143,7 +153,7 @@ class Strategy(object):
                 # Parse it now: syntax errors, unknown conditions and words where a number belongs
                 ConditionParser(value)
             elif key == 'nothing':
-                pass
+                conditions += 1 # Explicitly removes nothing: no warning needed
             elif key == 'last_activity' and isinstance(value, str) and value.strip().lower() in ('never', 'none'):
                 conditions += 1
             elif key in CONDITIONS:
@@ -174,7 +184,7 @@ class Strategy(object):
                 if str(value[setting]).strip().lower() not in SORT_ACTIONS:
                     raise InvalidConfig("Unknown action %r for '%s' %s. Valid actions: %s." % (
                         value[setting], key, where, ', '.join(SORT_ACTIONS)))
-            elif kind == 'text' and not isinstance(value[setting], str):
+            elif kind == 'text' and (not isinstance(value[setting], str) or value[setting].strip() == ''):
                 raise InvalidConfig("'%s' %s must be a path, got %r." % (name, where, value[setting]))
         for setting in value:
             if setting not in settings:
@@ -240,7 +250,12 @@ class Strategy(object):
     # Apply Conditions
     def _apply_conditions(self, client_status, going_away, freeing, deletes_data):
         conditions = CONDITIONS
-        for conf in self._conf:
+        # Simple conditions first, then the space and count limits (each kind in the order written).
+        # The limits then know everything the simple conditions already remove, so the result doesn't
+        # depend on where they are written in the strategy.
+        ordered = [c for c in self._conf if c in conditions and c not in SORT_CONDITION_SETTINGS] + \
+            [c for c in self._conf if c in SORT_CONDITION_SETTINGS]
+        for conf in ordered:
             if conf in conditions:
                 # Print debug log
                 self._logger.debug('Applying condition %s...' % conditions[conf].__name__)

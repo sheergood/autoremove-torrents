@@ -4,6 +4,8 @@ from .base import Condition
 class LastActivityCondition(Condition):
     def __init__(self, la, comp = Comparer.GT):
         Condition.__init__(self)
+        if isinstance(la, str):
+            la = la.strip()
         self._last_activity = la
         self._comparer = comp
 

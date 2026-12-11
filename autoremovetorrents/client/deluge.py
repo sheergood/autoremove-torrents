@@ -237,7 +237,7 @@ class Deluge(object):
         torrent_obj.progress = torrent['progress'] / 100 # Accept Range: 0-1
         # Where the torrent's files are (file for single-file torrents, root folder otherwise)
         save_path = torrent.get('download_location') or torrent.get('save_path')
-        if save_path:
+        if save_path and torrent.get('name'):
             # The name is normally the top folder (or the file); it differs only if a custom name was set.
             # Before deleting data, resolve_paths() reads the real file list.
             torrent_obj.content_path = os.path.join(save_path, torrent['name'])

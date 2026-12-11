@@ -45,6 +45,16 @@ class Torrent(object):
             self._files = loader() if loader is not None else None
         return self._files
 
+    # Whether a torrent without its own folder shares files with others is worked out on demand
+    # (it needs the file lists); see Task._mark_shared_files
+    def set_share_resolver(self, resolver):
+        self._share_resolver = resolver
+
+    def resolve_shared(self):
+        resolver = self.__dict__.pop('_share_resolver', None)
+        if resolver is not None:
+            resolver()
+
     # Some clients can work out the exact location of the files with an extra request
     # (e.g. Deluge, when the torrent was given a custom name); done only when data is deleted
     def set_paths_resolver(self, resolver):

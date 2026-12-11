@@ -15,7 +15,7 @@ class FreeSpaceConditionBase(ConditionWithSort):
     # space is still missing.
     def apply(self, free_space, torrents, device = None):
         counter = SpaceCounter(device)
-        counter.mark_gone(self.freeing)
+        counter.mark_gone(self.going_away | self.freeing)
         torrents = list(torrents)
         # Torrents already being removed with their data will free their space anyway:
         # count that space once, and don't pick them again

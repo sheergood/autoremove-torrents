@@ -25,15 +25,10 @@ setup(name = 'autoremove-torrents',
     packages = find_packages(),
     include_package_data = True,
     zip_safe = True,
-    # Environment markers are evaluated on the machine that installs the package.
-    # (enum34 must never be installed on Python 3: it shadows the built-in enum module.)
     install_requires = [
         'deluge-client',
-        'enum34; python_version < "3.4"',
         'ply',
-        'psutil; python_version < "3.3"',
-        'pyyaml; python_version >= "3.6"',
-        'pyyaml==5.3; python_version < "3.6"',
+        'pyyaml',
         'requests',
     ],
     entry_points = {

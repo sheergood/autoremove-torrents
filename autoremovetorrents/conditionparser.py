@@ -106,6 +106,9 @@ class ConditionParser(object):
             # A word would otherwise reach the condition, e.g. 'size > big' -> 'big' * 1 GiB of memory.
             if isinstance(t[3], str) and not (t[1] == 'last_activity' and t[3] in ('never', 'none')):
                 raise ConditionSyntaxError("Syntax Error: '%s' needs a number, not '%s'." % (t[1], t[3]))
+            # 'never' is not a number to compare with: only '=' makes sense
+            if isinstance(t[3], str) and t[2] != ConditionLexer.t_EQ:
+                raise ConditionSyntaxError("Syntax Error: use 'last_activity = %s', not '%s'." % (t[3], t[2]))
             obj = self._condition_map[t[1]](t[3], self.op[t[2]])
             obj.apply(self._client_status, self._torrent_list)
             result = obj.remove
@@ -124,7 +127,8 @@ class ConditionParser(object):
         # Initialize lexer and parser
         self.lexer = ConditionLexer()
         # Use the bundled parsetab.py; never write parser files at run time
-        self.parser = yacc.yacc(module=self, optimize=1, write_tables=False, debug=False)
+        self.parser = yacc.yacc(module=self, optimize=1, write_tables=False, debug=False,
+            tabmodule='autoremovetorrents.parsetab')
         # Save expression
         self._expression = expression
         # Logger
