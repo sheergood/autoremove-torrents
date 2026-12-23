@@ -1,6 +1,7 @@
 # -*- coding:utf-8 -*-
 # Compare paths reported by a torrent client, which may run on another system than this program
 # (e.g. a Windows client checked from Linux). Keys are only for comparing, never for opening files.
+import collections
 import functools
 import os
 import posixpath
@@ -87,8 +88,27 @@ def path_keys(path):
         return (key, key)
 
 def forget_links():
-    for function in (_mounts, _mount_points, _location, path_keys, link_targets, holds_links):
+    for function in (_mounts, _mount_points, _location, path_keys, link_targets):
         function.cache_clear()
+
+# The location of a file itself: of the link, if it is a symbolic link. This is what deleting the file takes away.
+def entry_key(path):
+    if _WINDOWS_PATH.match(path) and os.name != 'nt':
+        return path_key(path)
+    folder, name = posixpath.split(path_key(path))
+    return posixpath.join(path_keys(folder)[1], name) if folder and name else path_keys(path)[1]
+
+# Everything that must stay for the file to be readable: the file itself, and for a symbolic link also the links and
+# the file it leads to
+def needed_keys(path):
+    keys = [entry_key(path), path_keys(path)[1]]
+    for _ in range(40): # The system's own limit is 40 too
+        try:
+            path = os.path.join(os.path.dirname(path), os.readlink(path))
+        except (OSError, ValueError): # Not a link, or not on this machine
+            break
+        keys.append(entry_key(path))
+    return keys
 
 # is_inside / is_nested for the results of path_keys: true if either form says so
 def keys_inside(path, folder):
@@ -97,30 +117,22 @@ def keys_inside(path, folder):
 def keys_nested(a, b):
     return is_nested(a[0], b[0]) or is_nested(a[1], b[1])
 
-# What the symbolic links and mounts inside a folder on this machine lead to (e.g. a cross-seed made of links to
-# another torrent's files): a list of (location as in path_keys, is it a folder). Empty when the folder isn't here.
+# The symbolic links and mounts inside a folder on this machine. Empty when the folder isn't here.
+Link = collections.namedtuple('Link', ('path', 'target', 'is_folder')) # target: location as in path_keys
+
 @functools.lru_cache(maxsize = None)
 def link_targets(folder):
-    targets = []
+    links = []
     for root, folders, names in os.walk(folder):
         for name in folders + names:
             path = os.path.join(root, name)
             if os.path.islink(path):
-                targets.append((path_keys(path)[1], os.path.isdir(path)))
+                links.append(Link(path, path_keys(path)[1], os.path.isdir(path)))
     if os.path.isdir(folder):
         real = path_key(os.path.realpath(folder))
-        targets.extend((path_keys(m[3])[1], os.path.isdir(m[3])) for m in _mounts().values()
-            if m[3] != real and is_inside(m[3], real))
-    return targets
-
-# Are there symbolic links directly in this folder? (doesn't read its subfolders: it may be the whole download folder)
-@functools.lru_cache(maxsize = None)
-def holds_links(folder):
-    try:
-        with os.scandir(folder) as entries:
-            return any(entry.is_symlink() for entry in entries)
-    except (OSError, ValueError):
-        return False
+        links.extend(Link(mount[3], path_keys(mount[3])[1], os.path.isdir(mount[3])) for mount in _mounts().values()
+            if mount[3] != real and is_inside(mount[3], real))
+    return links
 
 # Parent folder of a path key
 def parent_key(path):

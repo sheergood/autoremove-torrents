@@ -593,7 +593,8 @@ removes the torrent from the client and keeps the files.
 
 * Put ``delete_data`` at the **task** level (same indentation as ``strategies``) to apply it to every strategy.
 * A strategy can override it with its own ``delete_data``. If several strategies remove the same torrent,
-  its data is deleted when any of them says ``true``.
+  its data is deleted when any of them says ``true``. If a strategy with ``false`` removes one torrent and a
+  strategy with ``true`` removes a cross-seed of it (another torrent with the same files), the files are kept.
 * The value must be ``true`` or ``false`` (``yes``/``no`` also work). Anything else stops the task with an
   error, so a typo can never silently keep or delete files.
 * **Cross-seeding is protected.** If a torrent being removed uses the same files (or folder) as a torrent
@@ -604,6 +605,8 @@ removes the torrent from the client and keeps the files.
   exit code 1) and the next run tries again.
   When autoremove-torrents runs on the same machine as the client, symbolic links and (on Linux) bind mounts are
   followed: a folder with two names, and cross-seeds made of links to another torrent's files, are recognised.
+  The files that would be deleted are compared with the files that the kept torrents need. A torrent that the
+  client refuses to remove counts as kept.
   Just before deleting data, the torrent list is read again, so a cross-seed added during the run is protected.
 * **Not protected:** files that are also used by *another* torrent client (or a second instance of the same
   client). Each task only knows the torrents of its own client. Don't use ``delete_data: true`` on files that two
@@ -1099,6 +1102,19 @@ Compared with the original project's 1.5.5:
 * **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
 * **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
   ``free_space`` path on a different disk than the torrents.
+* **Exact cross-seed check (1.6.10):**
+
+  - The files that a removal would delete are now compared with the files that every kept torrent needs, with all
+    links and mounts resolved. Before, some combinations were missed and the kept torrent lost files: a mount inside
+    the folder of a torrent without its own folder, two torrents that use different links to the same folder, and a
+    link file that is reached through two folder names. Thousands of random folder layouts are tested with the unit
+    tests.
+  - If the client fails to remove a torrent, the files it still needs are no longer deleted with a cross-seed.
+  - Files kept by a strategy with ``delete_data: false`` are no longer deleted by another strategy that removes a
+    cross-seed, and free-space rules don't count them as freed.
+  - ``trackers``: the port in ``http://tracker.example.org:9999/`` and the part after ``?`` in an address without
+    ``http://`` are no longer ignored.
+
 * **Second checklist review (1.6.9):**
 
   - Bind mounts: with a folder mounted in two places, cross-seeds saved under both names weren't recognised, so

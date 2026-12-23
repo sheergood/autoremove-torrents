@@ -85,8 +85,7 @@ class SpaceCounter(object):
         self._gone = set()      # hashes of torrents being removed (with or without their data)
         self._credited = set()  # groups whose space was already counted
 
-    # Note torrents as being removed, without measuring anything. A torrent removed without its data
-    # frees nothing itself, but no longer keeps a cross-seed's files in use.
+    # Note torrents as being removed, without measuring anything: they no longer keep a cross-seed's files in use.
     def mark_gone(self, torrents):
         self._gone.update(t.hash for t in torrents)
 

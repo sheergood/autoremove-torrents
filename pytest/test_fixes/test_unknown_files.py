@@ -19,6 +19,7 @@ def plan(torrents, remove, client = None):
     task._logger = logger.Logger.register('test')
     task._torrents, task._remove = set(torrents), set(remove)
     task._delete_data, task._delete_data_of, task._client, task._success = True, {}, client, True
+    task._warned = set()
     groups = task._plan_removal()
     names = lambda group: sorted(t.name for t in group.values())
     return names(groups[True]), names(groups[False]), task
@@ -61,7 +62,7 @@ def test_removal_without_data_needs_no_check():
     task = Task.__new__(Task)
     task._logger = logger.Logger.register('test')
     task._torrents, task._remove, task._client, task._success = {a, kept}, {a}, None, True
-    task._delete_data, task._delete_data_of = False, {}
+    task._delete_data, task._delete_data_of, task._warned = False, {}, set()
     assert list(task._plan_removal()[False].values()) == [a] and task._success
 
 # A torrent that stays because of a failed list protects its files like any other kept torrent

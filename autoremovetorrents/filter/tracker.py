@@ -25,14 +25,20 @@ class TrackerFilter(Filter):
                 continue
             if '://' in value:
                 # A site address without a path (https://tracker.example.org/) means the host
-                if parsed.path in ('', '/') and not parsed.query and parsed.hostname == hostname:
+                if parsed.path in ('', '/') and not parsed.query and parsed.hostname == hostname and \
+                        port in (None, TrackerFilter._port(parsed_url)):
                     return True
                 if url.startswith(value):
                     return True
             elif hostname is not None and parsed.hostname == hostname and \
-                    port in (None, TrackerFilter._port(parsed_url)) and parsed_url.path.startswith(parsed.path.rstrip('/')):
+                    port in (None, TrackerFilter._port(parsed_url)) and \
+                    TrackerFilter._after_host(parsed_url).startswith(TrackerFilter._after_host(parsed).rstrip('/')):
                 return True
         return False
+
+    @staticmethod
+    def _after_host(parsed):
+        return parsed.path + ('?' + parsed.query if parsed.query else '')
 
     @staticmethod
     def _port(parsed_url):
