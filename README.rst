@@ -597,7 +597,9 @@ removes the torrent from the client and keeps the files.
 * **Cross-seeding is protected.** If a torrent being removed uses the same files (or folder) as a torrent
   that is kept, it is removed *without* deleting its data, with a warning. The other torrent keeps working.
   Torrents without a folder of their own (qBittorrent's "Don't create subfolder" layout) are compared file by
-  file, and for Deluge the real file list is read when the torrent has a custom name.
+  file, and for Deluge the real file list is read when the torrent has a custom name. If the client doesn't
+  return a file list that is needed for this check, the torrent is left alone in that run (with a warning and
+  exit code 1) and the next run tries again.
 
 .. code-block:: yaml
 
@@ -1082,6 +1084,15 @@ Compared with the original project's 1.5.5:
 * **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
 * **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
   ``free_space`` path on a different disk than the torrents.
+* **Cross-seed protection fixes (1.6.7):**
+
+  - When the client failed to return a file list (timeout, HTTP error), the check for shared files was skipped
+    and the data was deleted, even if a kept torrent used it. The torrent is now left for the next run. This
+    affected torrents without their own folder, and Deluge torrents with a custom name.
+  - Nested folders: a kept torrent without its own folder, saved *inside* the folder of a removed torrent
+    (e.g. saved in ``/data/Show/S1`` next to a torrent ``/data/Show``), wasn't recognised as a cross-seed, so
+    its files were deleted.
+
 * **Fifth audit (1.6.5, 1.6.6):**
 
   - Space and count limits always run after the simple conditions of a strategy, so their position in the

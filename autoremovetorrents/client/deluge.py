@@ -248,10 +248,7 @@ class Deluge(object):
 
     # Set the torrent's exact content_path (or, without a top folder, its file list) from the files
     def _resolve_paths(self, torrent_obj, torrent_hash, save_path):
-        try:
-            status = self._call('core.get_torrent_status', torrent_hash, ['files'])
-        except Exception:
-            return
+        status = self._call('core.get_torrent_status', torrent_hash, ['files'])
         Deluge._apply_files(torrent_obj, save_path, [f['path'] for f in status.get('files', [])])
 
     # Resolve many torrents with one request (used for the torrents that are kept, to compare
@@ -260,15 +257,12 @@ class Deluge(object):
         todo = [t for t in torrents if '_paths_resolver' in t.__dict__ and getattr(t, 'save_path', None)]
         if len(todo) == 0:
             return
-        try:
-            status = self._call('core.get_torrents_status', {'id': [t.hash for t in todo]}, ['files'])
-        except Exception:
-            return
+        status = self._call('core.get_torrents_status', {'id': [t.hash for t in todo]}, ['files'])
         for torrent_obj in todo:
-            files = status.get(torrent_obj.hash, {}).get('files')
-            if files is not None:
-                Deluge._apply_files(torrent_obj, torrent_obj.save_path, [f['path'] for f in files])
-                torrent_obj.__dict__.pop('_paths_resolver', None)
+            # No answer for a torrent: it no longer exists
+            files = status.get(torrent_obj.hash, {}).get('files') or []
+            Deluge._apply_files(torrent_obj, torrent_obj.save_path, [f['path'] for f in files])
+            torrent_obj.__dict__.pop('_paths_resolver', None)
 
     @staticmethod
     def _apply_files(torrent_obj, save_path, paths):

@@ -3,6 +3,18 @@
 ChangeLog
 ==========
 
+Version 1.6.7 (sheergood fork)
+------------------------------
+
+*Release Date: Wednesday, 23 December 2026*
+
+* Cross-seed protection: when the client fails to return a file list needed to check whether a kept torrent uses the
+  same files (timeout, HTTP error), the torrent is not removed in that run and the next run tries again. Before, the
+  check was skipped and the data was deleted. This affected torrents without their own folder, and Deluge torrents with
+  a custom name.
+* Cross-seed protection: a kept torrent without its own folder, saved inside the folder of a removed torrent (or in a
+  nested save folder), is recognised. Before, its files were deleted.
+
 Version 1.6.6 (sheergood fork)
 ------------------------------
 

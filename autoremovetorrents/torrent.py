@@ -34,16 +34,30 @@ class Torrent(object):
 
     # The absolute paths of the torrent's files, loaded on first use (None if the client can't tell).
     # Used when the torrent has no folder of its own, to compare files with other torrents.
+    # When loading them fails, files is None and files_error is the reason ('' otherwise).
     def set_files_loader(self, loader):
         self.__dict__.pop('_files', None)
+        self.files_error = ''
         self._files_loader = loader
+
+    files_error = ''
 
     @property
     def files(self):
         if '_files' not in self.__dict__:
             loader = self.__dict__.get('_files_loader')
-            self._files = loader() if loader is not None else None
+            try:
+                self._files = loader() if loader is not None else None
+            except Exception as exc: # Remembered, so that a slow client isn't asked again and again
+                self._files = None
+                self.files_error = str(exc) or exc.__class__.__name__
         return self._files
+
+    # Ask the client again if loading the files failed
+    def retry_files(self):
+        if self.files_error:
+            self.__dict__.pop('_files', None)
+            self.files_error = ''
 
     # Whether a torrent without its own folder shares files with others is worked out on demand
     # (it needs the file lists); see Task._mark_shared_files
@@ -63,8 +77,12 @@ class Torrent(object):
     def resolve_paths(self):
         resolver = self.__dict__.get('_paths_resolver')
         if resolver is not None:
-            resolver(self)
+            resolver(self) # Raises if the client can't be asked: the paths stay unresolved
             self.__dict__.pop('_paths_resolver', None)
+
+    # Is content_path only a guess, not confirmed by the client's file list?
+    def paths_unresolved(self):
+        return '_paths_resolver' in self.__dict__
 
     # Format torrent info
     def __str__(self):

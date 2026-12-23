@@ -17,6 +17,10 @@ def path_key(path):
 def is_inside(path, folder):
     return path == folder or path.startswith(folder.rstrip('/') + '/')
 
+# Is one of the two paths the same as, or inside, the other? (both are path keys)
+def is_nested(a, b):
+    return is_inside(a, b) or is_inside(b, a)
+
 # Parent folder of a path key
 def parent_key(path):
     return posixpath.dirname(path)
