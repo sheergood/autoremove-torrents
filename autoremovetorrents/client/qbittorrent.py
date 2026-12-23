@@ -463,17 +463,18 @@ class qBittorrent(object):
                 return None
         return content_path
 
-    # Get the absolute paths of a torrent's files (None if they can't be listed).
+    # Get the absolute paths of a torrent's files (None if it has none; an error if they can't be listed).
     # File names are relative to the torrent's storage folder, which is worked out from content_path:
     # the file itself (one file), the top folder (several files), or the storage folder (no top folder).
     def _files(self, torrent_hash, content_path):
+        action = 'Getting the file list of a torrent'
         try:
             request = self._request_handler.torrent_files(torrent_hash)
-            if request.status_code != 200:
-                return None
-            names = [f['name'].replace('\\', '/') for f in request.json()]
-        except Exception:
+        except requests.exceptions.RequestException as exc:
+            raise ConnectionFailure('%s: %s' % (action, exc))
+        if request.status_code == 404: # The torrent no longer exists
             return None
+        names = [f['name'].replace('\\', '/') for f in self._json(qBittorrent._checked(request, action), action)]
         if len(names) == 0:
             return None
         raw = content_path.replace('\\', '/').rstrip('/')

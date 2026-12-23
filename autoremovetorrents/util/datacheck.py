@@ -96,6 +96,8 @@ class SpaceCounter(object):
             torrent.resolve_shared() # Torrents without their own folder: find out now if they share files
         except Exception:
             pass
+        if getattr(torrent, 'share_unknown', False):
+            return 0 # Its file list couldn't be read, so it may not be removed (see Task._plan_removal)
         group = getattr(torrent, 'share_group', None)
         if not getattr(torrent, 'shares_files', False) or not group:
             return freed_bytes(torrent, self._device)
