@@ -3,6 +3,22 @@
 ChangeLog
 ==========
 
+Version 1.6.10 (sheergood fork)
+-------------------------------
+
+*Release Date: Wednesday, 23 December 2026*
+
+* Cross-seed protection compares the exact files that would be deleted with the files that the kept torrents need.
+  Before, a kept torrent could lose files in some setups with symbolic links or bind mounts (a mount inside the
+  folder of a torrent without its own folder, two different links to the same folder, a link file that is reached
+  through two folder names).
+* If the client fails to remove a torrent, its files are not deleted with a cross-seed that is removed in the same run.
+* With ``delete_data: false`` in one strategy and ``true`` in another: the files of a torrent that is removed without
+  its data are no longer deleted with a cross-seed, and free space conditions don't count them as freed.
+* ``trackers`` and ``excluded_trackers``: a port in a URL without a path (``http://tracker.example.org:9999/``) and the
+  query of a value without a scheme are compared too. Before, they were ignored. **Check your configuration if it uses
+  such a value in** ``excluded_trackers``: it may protect fewer torrents now.
+
 Version 1.6.9 (sheergood fork)
 ------------------------------
 
