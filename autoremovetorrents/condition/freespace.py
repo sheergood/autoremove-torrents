@@ -37,10 +37,9 @@ class FreeSpaceCondition(FreeSpaceConditionBase):
         folder = path_keys(self._path)
         missing, elsewhere = False, False
         for torrent in torrents:
-            path = getattr(torrent, 'content_path', None) or getattr(torrent, 'storage_path', None)
+            path, exists = FreeSpaceCondition._find(torrent)
             if not path or path_keys(path) == folder:
                 continue
-            exists = any(FreeSpaceCondition._may_exist(p) for p in (path, path + '.!qB')) # .!qB: incomplete file
             if not keys_inside(path_keys(path), folder):
                 elsewhere = elsewhere or exists
             elif exists:
@@ -49,6 +48,26 @@ class FreeSpaceCondition(FreeSpaceConditionBase):
                 missing = True
         # Torrents in other folders can still be removed to free space, unless `path` looks like a bare mount point
         return missing and (not elsewhere or FreeSpaceCondition._is_empty(self._path))
+
+    # The path of a torrent, and whether it exists (True when that isn't certain)
+    @staticmethod
+    def _find(torrent):
+        def look():
+            path = getattr(torrent, 'content_path', None) or getattr(torrent, 'storage_path', None)
+            # .!qB: incomplete file
+            return path, bool(path) and any(FreeSpaceCondition._may_exist(p) for p in (path, path + '.!qB'))
+
+        path, exists = look()
+        if path and not exists:
+            if getattr(torrent, 'path_is_guess', False):
+                return path, True
+            if torrent.paths_unresolved(): # Deluge: only a guess, wrong if the torrent has a custom name
+                try:
+                    torrent.resolve_paths()
+                except Exception:
+                    return path, True
+                return look()
+        return path, exists
 
     @staticmethod
     def _is_empty(folder):

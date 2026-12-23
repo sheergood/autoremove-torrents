@@ -6,7 +6,9 @@ from .filter import Filter
 
 class CategoryFilter(Filter):
     def __init__(self, all_category, ac, re):
-        Filter.__init__(self, all_category, Filter.normalize(ac), Filter.normalize(re))
+        # 'keep/' means 'keep' (qBittorrent's category names can't end with /)
+        names = lambda values: set(name.rstrip('/') or name for name in Filter.normalize(values))
+        Filter.__init__(self, all_category, names(ac), names(re))
 
     # Is the category excluded? A subcategory (keep/movies) belongs to its parent category (keep).
     def _is_rejected(self, category):

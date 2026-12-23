@@ -210,6 +210,7 @@ class Deluge(object):
         torrent_obj.status = Deluge._judge_status(torrent['state'])
         # Deluge has no 'stalled' state (StalledUpload/StalledDownload are qBittorrent only)
         torrent_obj.stalled = False
+        torrent_obj.stalled_unknown = True
         torrent_obj.size = torrent['total_size']
         # Deluge reports -1 when nothing has been downloaded yet (its 'infinite' ratio)
         torrent_obj.ratio = torrent['ratio'] if torrent['ratio'] >= 0 else \

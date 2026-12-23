@@ -3,6 +3,25 @@
 ChangeLog
 ==========
 
+Version 1.6.9 (sheergood fork)
+------------------------------
+
+*Release Date: Wednesday, 23 December 2026*
+
+* Cross-seed protection recognises bind mounts on Linux (one folder mounted in two places). Before, the files of the
+  kept torrent were deleted.
+* Cross-seed protection: a kept torrent that contains a link to a folder around the removed torrent's files is
+  recognised.
+* Deluge: ``free_space`` is no longer skipped as "not mounted" because of torrents with a custom name (since 1.6.8).
+* ``trackers`` and ``excluded_trackers`` accept a port (``tracker.example.org:2710``) and a path without a scheme.
+  Before, such a value matched nothing. **Check your configuration if it uses one in** ``trackers``: that strategy now
+  selects torrents.
+* A trailing ``/`` in ``categories`` and ``excluded_categories`` is ignored.
+* Deluge: ``StalledUpload`` and ``StalledDownload`` in ``excluded_status`` stop the task with an error. Before, they
+  protected nothing.
+* Free space conditions: a torrent without its own folder whose files are used by another torrent through links is not
+  counted as freeing space.
+
 Version 1.6.8 (sheergood fork)
 ------------------------------
 

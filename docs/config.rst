@@ -154,9 +154,9 @@ The removing condtions are only available for the torrents you chosen. There are
    * - Error
      - /
    * - StalledUpload
-     - qBittorrent only.
+     - qBittorrent only (an error in ``excluded_status`` with Deluge).
    * - StalledDownload
-     - qBittorrent only.
+     - qBittorrent only (an error in ``excluded_status`` with Deluge).
 
 * ``excluded_status``: Don't choose these torrents in these status. Available status is shown in the table above.
 
@@ -169,7 +169,7 @@ The result of each filter is a set of torrents.
 
 .. note::
 
-   1. Don't write sockets in ``trackers``. The ``trackers`` field only needs hostname, for example, just fill ``tracker.site1.com`` for ``https://tracker.site1.com``.
+   1. The ``trackers`` field only needs the hostname (with a port, only that port matches), for example, just fill ``tracker.site1.com`` for ``https://tracker.site1.com``.
    2. In 1.4.4 and later version, if there's only one item in ``categories``, ``trackers`` or ``status``, it's not necessary to use list structure. A single-line text is enough, for example:
 
    .. code-block:: yaml
