@@ -12,7 +12,7 @@ from autoremovetorrents.torrent import Torrent
 from .util.parsebool import parse_bool
 from .util.datacheck import hardlinked_files, remaining_files, SpaceCounter
 from .util.convertbytes import convert_bytes
-from .util.paths import path_key, is_inside, is_nested, parent_key
+from .util.paths import path_keys, is_inside, is_nested, keys_inside, keys_nested, parent_key, link_targets, holds_links, forget_links
 
 # How long to wait (seconds) for the client to delete the files of removed torrents
 DATA_REMOVAL_WAIT = 30
@@ -90,6 +90,7 @@ class Task(object):
         # Torrents
         self._torrents = set()
         self._remove = set()
+        self._disappeared = set() # Hashes that were removed from the client while they were being read
         # Torrent hash -> whether to delete its data (a strategy can override the task's delete_data)
         self._delete_data_of = {}
         # False when some torrents or their data could not be removed
@@ -174,25 +175,31 @@ class Task(object):
     # Group torrents whose files are the same as, inside or around another torrent's (cross-seeding),
     # from their content paths: their space is only freed when all of them are removed
     def _mark_shared_files(self):
-        by_path = {}
+        forget_links()
+        by_path = {} # path keys -> torrents
         for torrent in self._torrents:
             path = getattr(torrent, 'content_path', None)
             if path:
-                by_path.setdefault(path_key(path), []).append(torrent)
+                by_path.setdefault(path_keys(path), []).append(torrent)
         parent_of = {} # union-find over paths
         def find(p):
             while parent_of.get(p, p) != p:
                 p = parent_of[p]
             return p
-        for path in by_path:
+        known = set()
+        for written, real in by_path:
+            known.update((written, real))
+            if find(written) != find(real): # Two names of one place (symbolic link)
+                parent_of[find(written)] = find(real)
+        for path in known:
             ancestor = parent_key(path)
             while ancestor and ancestor != parent_key(ancestor):
-                if ancestor in by_path: # Inside another torrent's folder
+                if ancestor in known and find(path) != find(ancestor): # Inside another torrent's folder
                     parent_of[find(path)] = find(ancestor)
                 ancestor = parent_key(ancestor)
         groups = {}
-        for path, owners in by_path.items():
-            groups.setdefault(find(path), []).extend(owners)
+        for (_, real), owners in by_path.items():
+            groups.setdefault(find(real), []).extend(owners)
         for members in groups.values():
             if len(members) > 1:
                 Task._join_share_group(members)
@@ -200,28 +207,47 @@ class Task(object):
         # Torrents without a folder of their own keep their files loose in a folder next to other
         # torrents' files. Whether they share files can only be told from their file lists, which
         # cost a request each: do it only when a free space condition needs to know.
+        # The same goes for torrents made of symbolic links to another torrent's files (reads the folders).
         loose = {}
         for torrent in self._torrents:
             storage = getattr(torrent, 'storage_path', None)
             if storage and not getattr(torrent, 'content_path', None):
-                loose.setdefault(path_key(storage), []).append(torrent)
-        if len(loose) == 0:
-            return
+                loose.setdefault(path_keys(storage), []).append(torrent)
         todo = {} # hash -> torrents it may share files with, for the torrents not looked at yet
+        linked = [] # Filled once, by the first torrent that is asked about
+        def resolve(torrent):
+            if len(linked) == 0:
+                linked.append(True)
+                Task._join_linked(by_path)
+            Task._resolve_shared(torrent, todo)
         for torrent in self._torrents:
             path = getattr(torrent, 'content_path', None)
+            candidates = []
             if path:
-                candidates = [t for folder, ts in loose.items() if is_nested(path_key(path), folder) for t in ts]
-            else:
-                storage = getattr(torrent, 'storage_path', None)
-                if not storage:
-                    continue
-                folder = path_key(storage)
-                candidates = [t for f, ts in loose.items() if is_nested(f, folder) for t in ts if t is not torrent] + \
-                    [t for p, ts in by_path.items() if is_nested(p, folder) for t in ts]
+                candidates = [t for folder, ts in loose.items() if keys_nested(path_keys(path), folder) for t in ts]
+            elif getattr(torrent, 'storage_path', None):
+                folder = path_keys(torrent.storage_path)
+                candidates = [t for f, ts in loose.items() if keys_nested(f, folder) for t in ts if t is not torrent] + \
+                    [t for p, ts in by_path.items() if keys_nested(p, folder) for t in ts]
             if len(candidates) > 0:
                 todo[torrent.hash] = candidates
-                torrent.set_share_resolver(lambda t=torrent: Task._resolve_shared(t, todo))
+            torrent.set_share_resolver(lambda t=torrent: resolve(t))
+
+    # Group torrents whose folder contains symbolic links with the torrents that own the files behind them
+    @staticmethod
+    def _join_linked(by_path):
+        owners = {}
+        for (_, real), torrents in by_path.items():
+            owners.setdefault(real, []).extend(torrents)
+        for torrents in by_path.values():
+            for torrent in torrents:
+                found = []
+                for path, _ in link_targets(torrent.content_path):
+                    while path != parent_key(path):
+                        found.extend(owners.get(path, []))
+                        path = parent_key(path)
+                if any(t is not torrent for t in found):
+                    Task._join_share_group([torrent] + found)
 
     # Put torrents in one share group (merging the groups they are already in)
     @staticmethod
@@ -277,9 +303,31 @@ class Task(object):
     # Remove torrents
     def _remove_torrents(self):
         groups = self._plan_removal()
+        # Making the plan can take a while (file lists). A torrent added since the start of the run may use the
+        # files that are about to be deleted (e.g. a cross-seed), so look for new ones and check against them too.
+        while len(groups[True]) > 0 and self._add_new_torrents():
+            groups = self._plan_removal()
         for delete_data in (False, True):
             if len(groups[delete_data]) > 0:
                 self._remove_group(groups[delete_data], delete_data)
+
+    # Add the torrents that were added to the client since the list was read. They are not removed in this run
+    # (the strategies haven't seen them). Returns whether there are any.
+    # An error stops the task: without the current list, deleting data isn't safe.
+    def _add_new_torrents(self):
+        known = set(t.hash for t in self._torrents) | self._disappeared
+        found = False
+        for hash_value in self._client.torrents_list():
+            if hash_value in known:
+                continue
+            torrent = self._client.torrent_properties(hash_value)
+            if torrent is None: # Removed again already
+                self._disappeared.add(hash_value)
+                continue
+            self._logger.info('The torrent %s was added during this run.', torrent.name)
+            self._torrents.add(torrent)
+            found = True
+        return found
 
     # --view: show what a real run would do, including data deletion and cross-seed protection
     def _show_plan(self):
@@ -301,6 +349,7 @@ class Task(object):
     # A torrent whose data can't be deleted safely now, because the client didn't tell whether a kept torrent
     # uses the same files, is not removed in this run.
     def _plan_removal(self):
+        forget_links()
         self._load_exact_paths()
         while True:
             # Group the torrents by whether their data must be deleted too
@@ -509,40 +558,53 @@ class Task(object):
             return None
         return [os.path.normpath(f) for f in files] if files else None
 
-    # Return a torrent from `others` whose files are the same as, inside or around torrent's files
+    # Return a torrent from `others` whose files are the same as, inside or around torrent's files,
+    # or are symbolic links to them
     @staticmethod
     def _shares_files(torrent, others):
         def keys(paths):
-            return [path_key(p) for p in paths] if paths else None
+            return [path_keys(p) for p in paths] if paths else None
 
         path = getattr(torrent, 'content_path', None)
-        path = path_key(path) if path else None
+        path = path_keys(path) if path else None
         my_files = None
         if path is None: # No folder of its own: compare file by file
             my_files = keys(Task._files_of(torrent))
             if not my_files:
                 return None # Unknown files: nothing to compare (same as before)
+        # Deleting through a link to a folder deletes the real files in it (a link to a file only loses the link)
+        linked_folders = [target for target, is_folder in link_targets(torrent.content_path) if is_folder] \
+            if path is not None else []
+        written = set(f[0] for f in my_files or [])
+        real = set(f[1] for f in my_files or [])
         for other in others:
             other_path = getattr(other, 'content_path', None)
-            other_path = path_key(other_path) if other_path else None
+            if other_path:
+                for target, _ in link_targets(other_path):
+                    if target in real or (path is not None and is_inside(target, path[1])):
+                        return other
+            other_path = path_keys(other_path) if other_path else None
             if path is not None and other_path is not None:
-                if is_nested(path, other_path):
+                if keys_nested(path, other_path) or any(is_nested(target, other_path[1]) for target in linked_folders):
                     return other
             elif path is not None:
                 # The other torrent's files are loose in a folder; only look if that folder could hold ours,
-                # or is inside ours
+                # is inside ours, or holds links
                 storage = getattr(other, 'storage_path', None)
-                if storage and is_nested(path, path_key(storage)):
+                if storage and (keys_nested(path, path_keys(storage)) or holds_links(storage) or \
+                        any(is_nested(target, path_keys(storage)[1]) for target in linked_folders)):
                     other_files = keys(Task._files_of(other)) or []
-                    if any(is_inside(f, path) for f in other_files):
+                    if any(keys_inside(f, path) or any(is_inside(f[1], target) for target in linked_folders)
+                            for f in other_files):
                         return other
             elif other_path is not None:
-                if any(is_inside(f, other_path) for f in my_files):
+                if any(keys_inside(f, other_path) for f in my_files):
                     return other
             else:
                 storage, other_storage = getattr(torrent, 'storage_path', None), getattr(other, 'storage_path', None)
-                if storage and other_storage and is_nested(path_key(storage), path_key(other_storage)):
-                    if set(my_files) & set(keys(Task._files_of(other)) or []):
+                if storage and other_storage and (keys_nested(path_keys(storage), path_keys(other_storage)) or \
+                        holds_links(storage) or holds_links(other_storage)):
+                    if any(f[0] in written or f[1] in real for f in keys(Task._files_of(other)) or []):
                         return other
         return None
 
@@ -558,7 +620,7 @@ class Task(object):
                 path = getattr(t, 'save_path', None)
             else:
                 path = getattr(t, 'content_path', None) or getattr(t, 'storage_path', None)
-            return path_key(path) if path else None
+            return path_keys(path) if path else None
 
         mine = folder(torrent)
         if mine is None:
@@ -566,7 +628,7 @@ class Task(object):
         for other in others:
             if uncertain(torrent) or uncertain(other):
                 theirs = folder(other)
-                if theirs is not None and is_nested(mine, theirs):
+                if theirs is not None and (keys_nested(mine, theirs) or holds_links(mine[1]) or holds_links(theirs[1])):
                     return other
         return None
 

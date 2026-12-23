@@ -128,8 +128,8 @@ Part II: Filters
 The removing condtions are only available for the torrents you chosen. There are 9 filters available.
 
 * ``all_trackers``/``all_categories``/``all_status``: Choose all the trackers/categories/status.
-* ``categories``: Choose torrents in these categories.
-* ``excluded_categories``: Don't choose torrents in these categories.
+* ``categories``: Choose torrents in these categories (exact names: a subcategory such as ``TL/movies`` must be listed itself).
+* ``excluded_categories``: Don't choose torrents in these categories or their subcategories (``keep`` also excludes ``keep/movies``).
 * ``trackers``: Choose torrents in these trackers.
 * ``excluded_trackers``: Don't choose torrents in these trackers.
 * ``status``: Choose torrents in these status. Available status is as follows:
@@ -150,7 +150,7 @@ The removing condtions are only available for the torrents you chosen. There are
    * - Paused
      - Includes qBittorrent's ``pausedUP``/``pausedDL`` (before 5.0) and ``stoppedUP``/``stoppedDL`` (5.0 and later).
    * - Stopped
-     - Neither qBittorrent nor Deluge reports this status; use ``Paused``.
+     - The same as ``Paused`` (qBittorrent 5 calls paused torrents *stopped*).
    * - Error
      - /
    * - StalledUpload

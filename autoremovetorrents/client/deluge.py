@@ -203,7 +203,8 @@ class Deluge(object):
         torrent_obj = Torrent()
         torrent_obj.hash = torrent['hash']
         torrent_obj.name = torrent['name']
-        # 'label' only exists when the Label plugin is enabled
+        # 'label' only exists when the Label plugin is enabled ('' for a torrent without a label)
+        torrent_obj.category_unknown = 'label' not in torrent
         torrent_obj.category = [torrent['label']] if torrent.get('label') else []
         torrent_obj.tracker = [tracker['url'] for tracker in torrent['trackers']]
         torrent_obj.status = Deluge._judge_status(torrent['state'])
