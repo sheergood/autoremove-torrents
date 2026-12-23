@@ -273,9 +273,10 @@ Filters choose which torrents a strategy works on. Without any filter, a strateg
    * - Key
      - Description
    * - ``categories``
-     - Only torrents in these categories (qBittorrent category, Deluge label)
+     - Only torrents in these categories (qBittorrent category, Deluge label). Exact names: list subcategories
+       (``TL/movies``) themselves.
    * - ``excluded_categories``
-     - Skip torrents in these categories
+     - Skip torrents in these categories, including their subcategories (``keep`` also skips ``keep/movies``)
    * - ``trackers``
      - Only torrents announcing to these trackers. Use the hostname (``tracker.example.org``), the site
        address (``https://tracker.example.org/``), the full announce URL, or the start of it.
@@ -344,7 +345,7 @@ name stops the task with an error. In ``excluded_status``, a misspelled name wou
      - Allocating, Moving
 
 ``Uploading`` already includes stalled uploads, and ``Downloading`` includes stalled downloads.
-``Stopped`` is accepted but neither client reports it; use ``Paused``.
+``Stopped`` (qBittorrent 5's name for it) means the same as ``Paused``.
 
 Conditions
 ++++++++++
@@ -491,6 +492,8 @@ Getting free-space rules right:
   stored on the root partition: many servers keep the data on a separate ``/home`` disk, and then ``/`` never
   fills up while the data disk does. Use your download folder, for example ``/home/user/torrents``.
   If they differ, autoremove-torrents warns you. Check with ``df -h /home/user/torrents``.
+* If the drive isn't mounted (the torrents in ``path`` don't exist there), ``free_space`` is skipped with a
+  warning and removes nothing.
 * With qBittorrent, ``remote_free_space`` is the simplest choice: the free space is measured by qBittorrent
   itself (for ``path`` on qBittorrent 5.3+, for its default save folder on older versions).
 * Add a ``status`` filter (usually ``Uploading``). Without one, *every* matching torrent is a candidate,
@@ -600,6 +603,12 @@ removes the torrent from the client and keeps the files.
   file, and for Deluge the real file list is read when the torrent has a custom name. If the client doesn't
   return a file list that is needed for this check, the torrent is left alone in that run (with a warning and
   exit code 1) and the next run tries again.
+  When autoremove-torrents runs on the same machine as the client, symbolic links are followed: a save path
+  that is a link to another folder, and cross-seeds made of links to another torrent's files, are recognised.
+  Just before deleting data, the torrent list is read again, so a cross-seed added during the run is protected.
+* **Not protected:** files that are also used by *another* torrent client (or a second instance of the same
+  client). Each task only knows the torrents of its own client. Don't use ``delete_data: true`` on files that two
+  clients share, unless they are hard-linked copies.
 
 .. code-block:: yaml
 
@@ -916,7 +925,8 @@ qBittorrent
 Deluge
 ++++++
 
-* Categories require the **Label** plugin. Torrents without a label have no category.
+* Categories require the **Label** plugin. Torrents without a label have no category. If the plugin is off and a
+  strategy uses ``excluded_categories``, the task stops with an error, since nothing would be protected.
 * ``StalledUpload`` and ``StalledDownload`` are qBittorrent-only; on Deluge they match nothing.
 * When the tracker doesn't report the swarm (Deluge shows -1 seeds/peers), the connected seeds/peers are used,
   as qBittorrent does. A torrent with nothing downloaded yet has ratio 0 (Deluge reports -1).
@@ -1084,6 +1094,19 @@ Compared with the original project's 1.5.5:
 * **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
 * **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
   ``free_space`` path on a different disk than the torrents.
+* **Checklist review (1.6.8):**
+
+  - Cross-seeds behind symbolic links weren't recognised: with one torrent saved in ``/data/real`` and the other in
+    ``/data/alias`` (a link to it), removing one deleted the files of the other.
+  - A cross-seed added to the client while a run is in progress is now protected: the torrent list is read again
+    just before data is deleted.
+  - ``excluded_categories: keep`` also protects the subcategories (``keep/movies``). ``categories`` stays exact.
+  - ``Stopped`` in ``status`` / ``excluded_status`` means ``Paused``; before, it matched nothing.
+  - Deluge without the Label plugin: ``excluded_categories`` stops the task instead of protecting nothing.
+  - ``free_space`` on a drive that isn't mounted is skipped instead of measuring the system disk.
+  - Torrents that are equal in the removal order are removed oldest first, not in a random order, so a preview
+    and the real run choose the same ones.
+
 * **Cross-seed protection fixes (1.6.7):**
 
   - When the client failed to return a file list (timeout, HTTP error), the check for shared files was skipped

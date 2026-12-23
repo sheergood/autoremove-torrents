@@ -5,4 +5,5 @@ test:
   excluded_status:
     - dowNLOADIng
 remain:
+  - Torrent - 15
   - Torrent - 16

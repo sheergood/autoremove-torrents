@@ -32,6 +32,8 @@ class StatusFilter(Filter):
             if 'stalleddownload' == name:
                 stallDown = True
                 continue
+            if 'stopped' == name: # What qBittorrent 5 calls paused torrents
+                result.append(TorrentStatus.Paused)
             try:
                 result.append(TorrentStatus[name.capitalize()])
             except KeyError:

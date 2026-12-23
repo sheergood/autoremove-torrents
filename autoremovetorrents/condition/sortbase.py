@@ -48,4 +48,7 @@ class ConditionWithSort(Condition):
             'remove-slow-upload-seeds': {'key':lambda torrent: torrent.upload_speed or 0, 'reverse':False},
             'remove-fast-upload-seeds': {'key':lambda torrent: torrent.upload_speed or 0, 'reverse':True}
         }
+        # Torrents that are equal in that order: oldest first, then by hash. Otherwise their order would be random,
+        # and a real run could remove other torrents than the preview showed. (Sorting keeps the order of equals.)
+        torrents.sort(key=lambda torrent: (getattr(torrent, 'create_time', None) or 0, str(getattr(torrent, 'hash', ''))))
         torrents.sort(key=handlers[self._action]['key'], reverse=handlers[self._action]['reverse'])

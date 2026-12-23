@@ -3,6 +3,21 @@
 ChangeLog
 ==========
 
+Version 1.6.8 (sheergood fork)
+------------------------------
+
+*Release Date: Wednesday, 23 December 2026*
+
+* Cross-seed protection follows symbolic links on this machine (save paths that are links to the same folder, and
+  torrents made of links to another torrent's files). Before, the files of the kept torrent were deleted.
+* The torrent list is read again just before data is deleted, so a cross-seed added during the run is protected.
+* ``excluded_categories`` also excludes the subcategories. ``categories`` is unchanged (exact names).
+* ``Stopped`` in ``status`` and ``excluded_status`` means the same as ``Paused``. Before, it matched no torrent.
+  **Check your configuration if it uses** ``status: Stopped``: that strategy now selects paused torrents.
+* Deluge: ``excluded_categories`` stops the task with an error when the Label plugin is off. Before, it was ignored.
+* ``free_space`` is skipped with a warning when the drive of ``path`` doesn't seem to be mounted.
+* Torrents that are equal in the removal order are removed oldest first instead of in a random order.
+
 Version 1.6.7 (sheergood fork)
 ------------------------------
 
