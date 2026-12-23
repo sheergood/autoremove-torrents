@@ -7,23 +7,39 @@ class TrackerFilter(Filter):
     def __init__(self, all_tracker, ac, re):
         Filter.__init__(self, all_tracker, Filter.normalize(ac), Filter.normalize(re))
 
-    # A configured value matches a tracker when it is the tracker's host name (tracker.example.org),
-    # the site address (https://tracker.example.org/), the whole announce URL, or the start of it.
+    # A configured value matches a tracker when it is the tracker's host name (tracker.example.org), with or
+    # without a port and path (tracker.example.org:2710/announce), the site address (https://tracker.example.org/),
+    # the whole announce URL, or the start of it.
     @staticmethod
     def _matches(tracker, wanted):
         url = tracker.lower()
-        hostname = urlparse_(tracker).hostname
+        parsed_url = urlparse_(url)
+        hostname = parsed_url.hostname
         for value in wanted:
             if value == hostname or value == url:
                 return True
+            try:
+                parsed = urlparse_(value if '://' in value else '//' + value)
+                port = parsed.port
+            except ValueError: # Not an address, e.g. ** [DHT] **
+                continue
             if '://' in value:
-                parsed = urlparse_(value)
                 # A site address without a path (https://tracker.example.org/) means the host
                 if parsed.path in ('', '/') and not parsed.query and parsed.hostname == hostname:
                     return True
                 if url.startswith(value):
                     return True
+            elif hostname is not None and parsed.hostname == hostname and \
+                    port in (None, TrackerFilter._port(parsed_url)) and parsed_url.path.startswith(parsed.path.rstrip('/')):
+                return True
         return False
+
+    @staticmethod
+    def _port(parsed_url):
+        try:
+            return parsed_url.port or {'http': 80, 'https': 443}.get(parsed_url.scheme)
+        except ValueError:
+            return None
 
     def apply(self, torrents):
         # Pick accepted torrents

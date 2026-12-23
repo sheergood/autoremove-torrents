@@ -2,6 +2,7 @@ from .filter import Filter
 from ..torrentstatus import TorrentStatus
 from .. import logger
 from ..exception.invalidconfig import InvalidConfig
+from ..exception.unsupportedproperty import UnsupportedProperty
 
 class StatusFilter(Filter):
     def __init__(self, all_status, ac, re):
@@ -44,6 +45,15 @@ class StatusFilter(Filter):
         return result, stallUp, stallDown
 
     def apply(self, torrents):
+        # Deluge doesn't tell which torrents are stalled
+        if any(getattr(torrent, 'stalled_unknown', False) for torrent in torrents):
+            if self._rej_stallup or self._rej_stalldown:
+                raise UnsupportedProperty("excluded_status can't protect stalled torrents: Deluge doesn't report which "
+                    "torrents are stalled. Use Uploading or Downloading instead of StalledUpload or StalledDownload. "
+                    "Nothing was removed.")
+            if not self._all and (self._acc_stallup or self._acc_stalldown):
+                self._logger.warning("StalledUpload and StalledDownload match no torrent: Deluge doesn't report which "
+                    "torrents are stalled.")
         result = set()
 
         for torrent in torrents:

@@ -429,6 +429,7 @@ class qBittorrent(object):
                 if torrent['last_activity'] > 0 else None
         torrent_obj.progress = torrent['progress']
         torrent_obj.content_path = qBittorrent._content_path(torrent)
+        torrent_obj.path_is_guess = 'content_path' not in torrent # Older qBittorrent; wrong for a custom name
         # The torrent's top folder (qBittorrent 4.4+): for a single file inside a folder, content_path
         # is the file but leftovers (e.g. extracted archives) sit in this folder
         if torrent.get('root_path') and torrent_obj.content_path:

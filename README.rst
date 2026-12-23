@@ -278,8 +278,8 @@ Filters choose which torrents a strategy works on. Without any filter, a strateg
    * - ``excluded_categories``
      - Skip torrents in these categories, including their subcategories (``keep`` also skips ``keep/movies``)
    * - ``trackers``
-     - Only torrents announcing to these trackers. Use the hostname (``tracker.example.org``), the site
-       address (``https://tracker.example.org/``), the full announce URL, or the start of it.
+     - Only torrents announcing to these trackers. Use the hostname (``tracker.example.org``; add ``:port`` to
+       match only that port), the site address (``https://tracker.example.org/``), the full announce URL, or the start of it.
    * - ``excluded_trackers``
      - Skip torrents announcing to these trackers
    * - ``status``
@@ -498,8 +498,7 @@ Getting free-space rules right:
   itself (for ``path`` on qBittorrent 5.3+, for its default save folder on older versions).
 * Add a ``status`` filter (usually ``Uploading``). Without one, *every* matching torrent is a candidate,
   including downloads that started a minute ago.
-* ``min`` must be reachable. Removal assumes each removed torrent frees its full size. If ``min`` is more
-  than the disk can ever have free, every matching torrent is removed on every run.
+* ``min`` must be reachable. If ``min`` is more than the disk can ever have free, every matching torrent is removed on every run.
 * Space that other strategies (or earlier conditions of the same strategy) already free by deleting torrents
   with their data is counted first, so the rule only removes what is still missing.
 * When autoremove-torrents runs on the same machine as the client, the space a torrent frees is measured on its
@@ -603,12 +602,17 @@ removes the torrent from the client and keeps the files.
   file, and for Deluge the real file list is read when the torrent has a custom name. If the client doesn't
   return a file list that is needed for this check, the torrent is left alone in that run (with a warning and
   exit code 1) and the next run tries again.
-  When autoremove-torrents runs on the same machine as the client, symbolic links are followed: a save path
-  that is a link to another folder, and cross-seeds made of links to another torrent's files, are recognised.
+  When autoremove-torrents runs on the same machine as the client, symbolic links and (on Linux) bind mounts are
+  followed: a folder with two names, and cross-seeds made of links to another torrent's files, are recognised.
   Just before deleting data, the torrent list is read again, so a cross-seed added during the run is protected.
 * **Not protected:** files that are also used by *another* torrent client (or a second instance of the same
   client). Each task only knows the torrents of its own client. Don't use ``delete_data: true`` on files that two
   clients share, unless they are hard-linked copies.
+* **Not protected either:** a folder with two names that this machine can't recognise as one. This happens when the
+  client runs in a container that has the same folder mounted twice (e.g. as ``/downloads`` and ``/data``), on a
+  different machine, or with pooled disks (mergerfs) when torrents are saved both in the pool and directly on one of
+  its disks. Use one path per folder in the client. The user running autoremove-torrents must also be able to read
+  the download folders.
 
 .. code-block:: yaml
 
@@ -927,7 +931,8 @@ Deluge
 
 * Categories require the **Label** plugin. Torrents without a label have no category. If the plugin is off and a
   strategy uses ``excluded_categories``, the task stops with an error, since nothing would be protected.
-* ``StalledUpload`` and ``StalledDownload`` are qBittorrent-only; on Deluge they match nothing.
+* ``StalledUpload`` and ``StalledDownload`` are qBittorrent-only. On Deluge they match nothing in ``status``, and
+  the task stops with an error if they are used in ``excluded_status``, since nothing would be protected.
 * When the tracker doesn't report the swarm (Deluge shows -1 seeds/peers), the connected seeds/peers are used,
   as qBittorrent does. A torrent with nothing downloaded yet has ratio 0 (Deluge reports -1).
 * ``last_activity`` needs Deluge 2.x. ``last_activity: Never`` works on Deluge.
@@ -1094,6 +1099,17 @@ Compared with the original project's 1.5.5:
 * **``delete_data`` per strategy**, and invalid values (e.g. ``"sure"``) are rejected instead of guessed.
 * **Warnings for common mistakes**: a ``progress`` value between 0 and 1 (it's a percentage), and a
   ``free_space`` path on a different disk than the torrents.
+* **Second checklist review (1.6.9):**
+
+  - Bind mounts: with a folder mounted in two places, cross-seeds saved under both names weren't recognised, so
+    removing one deleted the files of the other.
+  - A kept torrent that contains a link to a folder around the removed torrent's files is recognised.
+  - Deluge: torrents with a custom name no longer make ``free_space`` think that the drive isn't mounted.
+  - ``trackers`` / ``excluded_trackers`` accept a port (``tracker.example.org:2710``), and ``excluded_categories``
+    accepts ``keep/``. Before, both silently matched nothing.
+  - Deluge: ``StalledUpload`` / ``StalledDownload`` in ``excluded_status`` stop the task instead of protecting nothing.
+  - Free-space rules no longer count the space of a torrent whose files are still used through links.
+
 * **Checklist review (1.6.8):**
 
   - Cross-seeds behind symbolic links weren't recognised: with one torrent saved in ``/data/real`` and the other in

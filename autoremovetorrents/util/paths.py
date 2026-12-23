@@ -23,9 +23,58 @@ def is_inside(path, folder):
 def is_nested(a, b):
     return is_inside(a, b) or is_inside(b, a)
 
-# The keys of a path: as the client writes it, and with the symbolic links on this machine resolved.
-# Two save paths can be the same folder under different names (/data/movies and /home/user/movies -> /data/movies).
-# Where the client's paths don't exist on this machine, both keys are the same.
+# The mounts of this machine: {id: (parent id, disk, folder on that disk, mount point)}. Empty if not on Linux.
+# https://docs.kernel.org/filesystems/proc.html (3.5 /proc/<pid>/mountinfo)
+@functools.lru_cache(maxsize = None)
+def _mounts():
+    mounts = {}
+    try:
+        for line in _read_mountinfo().splitlines():
+            fields = line.split(' ')
+            root, mount_point = (re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), f) for f in fields[3:5])
+            mounts[fields[0]] = (fields[1], fields[2], root, mount_point)
+    except (OSError, ValueError, IndexError):
+        return {}
+    return mounts
+
+@functools.lru_cache(maxsize = None)
+def _mount_points():
+    return set(mount[3] for mount in _mounts().values())
+
+def _read_mountinfo():
+    with open('/proc/self/mountinfo', encoding = 'utf-8', errors = 'surrogateescape') as f:
+        return f.read()
+
+# Where a path really is: the disk, and the path on that disk. A folder that is mounted in two places (bind mount)
+# has one location.
+@functools.lru_cache(maxsize = None)
+def _location(path):
+    mounts = _mounts()
+    if len(mounts) == 0:
+        return path
+    folder, name = posixpath.split(path)
+    if folder != path and path not in _mount_points():
+        return posixpath.join(_location(folder), name)
+    # Follow the mounts from / like the system does
+    current = None
+    for id_, mount in mounts.items():
+        if mount[3] == '/':
+            current = id_
+    if current is None:
+        return path
+    seen = set()
+    while current not in seen:
+        seen.add(current)
+        inside = [(len(m[3]), id_) for id_, m in mounts.items()
+            if m[0] == current and id_ not in seen and is_inside(path, m[3])]
+        if len(inside) > 0:
+            current = min(inside)[1]
+    _, disk, root, mount_point = mounts[current]
+    return posixpath.normpath('/<%s>/%s/%s' % (disk, root, posixpath.relpath(path, mount_point)))
+
+# The keys of a path: as the client writes it, and where it really is on this machine, with symbolic links and
+# bind mounts resolved. Two save paths can be the same folder under different names (/home/user/movies is a link
+# to, or a second mount of, /data/movies). Paths that don't exist on this machine are still told apart by both.
 # Remembered during a run; forget_links() starts over.
 @functools.lru_cache(maxsize = None)
 def path_keys(path):
@@ -33,14 +82,13 @@ def path_keys(path):
     if _WINDOWS_PATH.match(path) and os.name != 'nt': # Can't exist here
         return (key, key)
     try:
-        return (key, path_key(os.path.realpath(path)))
+        return (key, _location(path_key(os.path.realpath(path))))
     except (OSError, ValueError):
         return (key, key)
 
 def forget_links():
-    path_keys.cache_clear()
-    link_targets.cache_clear()
-    holds_links.cache_clear()
+    for function in (_mounts, _mount_points, _location, path_keys, link_targets, holds_links):
+        function.cache_clear()
 
 # is_inside / is_nested for the results of path_keys: true if either form says so
 def keys_inside(path, folder):
@@ -49,8 +97,8 @@ def keys_inside(path, folder):
 def keys_nested(a, b):
     return is_nested(a[0], b[0]) or is_nested(a[1], b[1])
 
-# What the symbolic links inside a folder on this machine point to (e.g. a cross-seed made of links to another
-# torrent's files): a list of (path key, is it a folder). Empty when the folder isn't visible here.
+# What the symbolic links and mounts inside a folder on this machine lead to (e.g. a cross-seed made of links to
+# another torrent's files): a list of (location as in path_keys, is it a folder). Empty when the folder isn't here.
 @functools.lru_cache(maxsize = None)
 def link_targets(folder):
     targets = []
@@ -58,7 +106,11 @@ def link_targets(folder):
         for name in folders + names:
             path = os.path.join(root, name)
             if os.path.islink(path):
-                targets.append((path_key(os.path.realpath(path)), os.path.isdir(path)))
+                targets.append((path_keys(path)[1], os.path.isdir(path)))
+    if os.path.isdir(folder):
+        real = path_key(os.path.realpath(folder))
+        targets.extend((path_keys(m[3])[1], os.path.isdir(m[3])) for m in _mounts().values()
+            if m[3] != real and is_inside(m[3], real))
     return targets
 
 # Are there symbolic links directly in this folder? (doesn't read its subfolders: it may be the whole download folder)
